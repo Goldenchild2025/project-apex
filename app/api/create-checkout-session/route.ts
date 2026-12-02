@@ -5,7 +5,14 @@ import { createClient } from '@supabase/supabase-js';
 export const runtime = 'nodejs';
 
 function resolveOrigin(req: Request): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/, '');
+  const configured = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/$/, '');
+
   if (configured) return configured;
 
   const reqOrigin = req.headers.get('origin')?.trim().replace(/\/$/, '');
@@ -26,6 +33,16 @@ export async function POST(req: Request) {
     if (!stripeSecretKey) {
       return NextResponse.json(
         { error: 'Stripe is not configured on the server (missing STRIPE_SECRET_KEY).' },
+        { status: 500 }
+      );
+    }
+
+    if (stripeSecretKey.startsWith('sb_')) {
+      return NextResponse.json(
+        {
+          error:
+            'STRIPE_SECRET_KEY is set to a Supabase key (sb_...) instead of a Stripe secret key (sk_live_... or sk_test_...).',
+        },
         { status: 500 }
       );
     }
@@ -122,9 +139,15 @@ export async function POST(req: Request) {
 
     const isPro = tier === 'pro';
     const isBoost = tier === 'boost';
-    const boostPriceId = process.env.STRIPE_PRICE_BOOST?.trim();
-    const featuredPriceId = process.env.STRIPE_PRICE_FEATURED?.trim();
-    const proPriceId = process.env.STRIPE_PRICE_PRO?.trim();
+    const boostPriceId =
+      process.env.STRIPE_PRICE_BOOST?.trim() ||
+      process.env.STRIPE_BOOST_PRICE_ID?.trim();
+    const featuredPriceId =
+      process.env.STRIPE_PRICE_FEATURED?.trim() ||
+      process.env.STRIPE_CREATOR_PRO_PRICE_ID?.trim();
+    const proPriceId =
+      process.env.STRIPE_PRICE_PRO?.trim() ||
+      process.env.STRIPE_PRO_PASS_PRICE_ID?.trim();
 
     let lineItem: Stripe.Checkout.SessionCreateParams.LineItem;
 
@@ -152,8 +175,7 @@ export async function POST(req: Request) {
               currency: 'usd',
               product_data: {
                 name: `Project-Apex Drop Boost — ${film.title}`,
-                description:
-                  'Single-drop feed & Battle Stadium visibility boost.',
+                description: 'Single-drop feed & Battle Stadium visibility boost.',
               },
               unit_amount: 1500, // $15.00 one-time boost
             },
