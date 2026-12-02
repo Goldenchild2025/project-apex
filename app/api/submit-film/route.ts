@@ -10,6 +10,10 @@ const ALLOWED_GENRES = new Set([
   'Esoteric / Spiritual Lofi',
   'Hyperpop & Glitchcore',
   'Synthwave',
+  'Reggae',
+  'Blues',
+  'Country',
+  'R&B',
   'AI Movies',
   'Short Films',
   'AI TV Shows',
@@ -17,23 +21,83 @@ const ALLOWED_GENRES = new Set([
   'Animated Episodes',
 ]);
 
+const ALLOWED_RATINGS = new Set([
+  'General',
+  'Teen',
+  'Teen (T)',
+  'Explicit / Mature',
+]);
+
+const EXPLICIT_KEYWORDS = ['nsfw', 'explicit', '18+', 'uncensored', 'adult', 'porn', 'xxx'];
+
+function isSafeHttpsUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol === 'https:') return parsed.toString();
+    if (
+      process.env.NODE_ENV === 'development' &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    const msg = (err as { message: string }).message;
+    const details =
+      'details' in err && typeof (err as { details?: unknown }).details === 'string'
+        ? (err as { details: string }).details
+        : '';
+    return details ? `${msg} (${details})` : msg;
+  }
+  return 'Internal server error';
+}
+
 export async function POST(req: Request) {
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || '';
     const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || '';
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+    const founderAdminEmail = (
+      process.env.ADMIN_EMAIL ||
+      process.env.NEXT_PUBLIC_ADMIN_EMAIL ||
+      ''
+    )
+      .toLowerCase()
+      .trim();
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return NextResponse.json(
+        { error: 'Server Supabase configuration is missing.' },
+        { status: 500 }
+      );
+    }
 
     const authHeader = req.headers.get('authorization');
     let userId: string | null = null;
+    let userEmail = '';
 
     if (authHeader && authHeader.startsWith('Bearer ') && authHeader !== 'Bearer ') {
       const token = authHeader.replace('Bearer ', '').trim();
       const supabaseUserClient = createClient(supabaseUrl, supabaseAnonKey, {
         global: { headers: { Authorization: `Bearer ${token}` } },
       });
-      const { data: { user } } = await supabaseUserClient.auth.getUser();
-      if (user) {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabaseUserClient.auth.getUser();
+
+      if (!authError && user) {
         userId = user.id;
+        userEmail = (user.email || '').toLowerCase().trim();
       }
     }
 
@@ -58,45 +122,69 @@ export async function POST(req: Request) {
       videoUrl,
       artworkUrl,
       artistName,
-    } = body;
+    } = body ?? {};
 
     const cleanTitle = typeof title === 'string' ? title.trim() : '';
     if (!cleanTitle) {
       return NextResponse.json({ error: 'Title is required.' }, { status: 400 });
     }
 
-    if (!genre || !ALLOWED_GENRES.has(genre)) {
+    if (typeof genre !== 'string' || !ALLOWED_GENRES.has(genre)) {
       return NextResponse.json({ error: 'Invalid genre category.' }, { status: 400 });
     }
 
-    // --- TIER & FEATURE RESTRICTION VALIDATION ---
-    const normalizedTier =
-      selectedTier === 'pro' ? 'pro' : selectedTier === 'featured' ? 'featured' : 'free';
-    const isPaidTier = normalizedTier === 'featured' || normalizedTier === 'pro';
+    const cleanRating =
+      typeof contentRating === 'string' && ALLOWED_RATINGS.has(contentRating)
+        ? contentRating
+        : 'General';
 
-    if (genre === 'AI Movies' && !isPaidTier) {
+    // --- TIER & FOUNDER BYPASS VALIDATION ---
+    const isFounderAdmin = Boolean(founderAdminEmail && userEmail === founderAdminEmail);
+
+    const normalizedTier =
+      selectedTier === 'pro'
+        ? 'pro'
+        : selectedTier === 'featured'
+        ? 'featured'
+        : selectedTier === 'boost'
+        ? 'boost'
+        : 'free';
+
+    const isPaidTier = normalizedTier !== 'free';
+    const isMovieEligibleTier =
+      isFounderAdmin || normalizedTier === 'featured' || normalizedTier === 'pro';
+
+    if (genre === 'AI Movies' && !isMovieEligibleTier) {
       return NextResponse.json(
-        { error: 'Unauthorized: AI Movies require a Featured Spotlight ($25/mo) or Pro Pass ($75/mo) subscription tier.' },
+        {
+          error:
+            'Unauthorized: AI Movies require the Featured ($25) or Pro Pass ($75/mo) tier.',
+        },
         { status: 403 }
       );
     }
 
     // --- TEEN (T) & GENERAL CONTENT SAFETY FILTER ---
-    if (contentRating === 'Teen (T)' || contentRating === 'Teen' || contentRating === 'General') {
-      const explicitKeywords = ['nsfw', 'explicit', '18+', 'uncensored', 'adult', 'porn', 'xxx'];
-      const combinedText = `${cleanTitle} ${description || ''}`.toLowerCase();
-
-      const containsExplicitContent = explicitKeywords.some((keyword) =>
+    const cleanDescription = typeof description === 'string' ? description.trim() : '';
+    if (cleanRating === 'Teen (T)' || cleanRating === 'Teen' || cleanRating === 'General') {
+      const combinedText = `${cleanTitle} ${cleanDescription}`.toLowerCase();
+      const containsExplicitContent = EXPLICIT_KEYWORDS.some((keyword) =>
         combinedText.includes(keyword)
       );
 
       if (containsExplicitContent) {
         return NextResponse.json(
-          { error: 'Content Safety Policy: Submissions rated as Teen (T) or General cannot contain explicit or mature keywords.' },
+          {
+            error:
+              'Content Safety Policy: Submissions rated as Teen (T) or General cannot contain explicit or mature keywords.',
+          },
           { status: 400 }
         );
       }
     }
+
+    const safeVideoUrl = isSafeHttpsUrl(videoUrl);
+    const safeArtworkUrl = isSafeHttpsUrl(artworkUrl);
 
     const supabaseAdmin = createClient(
       supabaseUrl,
@@ -104,19 +192,26 @@ export async function POST(req: Request) {
       { auth: { persistSession: false, autoRefreshToken: false } }
     );
 
-    let finalCreatorName =
-      typeof artistName === 'string' && artistName.trim() ? artistName.trim() : 'King Ducko';
+    const submittedArtistName =
+      typeof artistName === 'string' && artistName.trim() ? artistName.trim() : '';
+    let finalCreatorName = submittedArtistName || 'King Ducko';
 
-    if (userId !== '00000000-0000-0000-0000-000000000000') {
+    if (!submittedArtistName && userId !== '00000000-0000-0000-0000-000000000000') {
       const { data: profileData } = await supabaseAdmin
         .from('profiles')
         .select('moniker')
         .eq('id', userId)
         .maybeSingle();
+
       if (profileData?.moniker) {
         finalCreatorName = profileData.moniker;
       }
     }
+
+    // Grant paid tier perks immediately for verified Founder Admin; otherwise keep pending until Stripe webhook confirms
+    const activeTier = isFounderAdmin ? normalizedTier : 'free';
+    const paymentStatus = isFounderAdmin && isPaidTier ? 'founder_bypass' : isPaidTier ? 'pending' : 'none';
+    const isFeaturedActive = isFounderAdmin && isPaidTier;
 
     const { data: filmData, error: insertError } = await supabaseAdmin
       .from('films')
@@ -125,23 +220,33 @@ export async function POST(req: Request) {
           user_id: userId,
           title: cleanTitle,
           creator_name: finalCreatorName,
+          artist_name: finalCreatorName,
           genre,
-          content_rating: contentRating || 'General',
-          description: typeof description === 'string' ? description.trim() : '',
-          tier: normalizedTier,
-          is_featured: isPaidTier,
-          video_url: videoUrl || null,
-          artwork_url: artworkUrl || null,
+          content_rating: cleanRating,
+          description: cleanDescription,
+          tier: activeTier,
+          requested_tier: normalizedTier,
+          payment_status: paymentStatus,
+          is_featured: isFeaturedActive,
+          video_url: safeVideoUrl,
+          artwork_url: safeArtworkUrl,
         },
       ])
-      .select()
+      .select('id')
       .single();
 
-    if (insertError) throw insertError;
+    if (insertError) {
+      throw insertError;
+    }
 
-    return NextResponse.json({ success: true, filmId: filmData.id });
-  } catch (err: any) {
-    console.error('Submit Film API Error:', err.message);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    return NextResponse.json({
+      success: true,
+      filmId: filmData.id,
+      founderBypass: isFounderAdmin,
+    });
+  } catch (err: unknown) {
+    const message = getErrorMessage(err);
+    console.error('Submit Film API Error:', err);
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

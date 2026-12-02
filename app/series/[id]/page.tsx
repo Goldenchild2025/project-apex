@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -8,7 +8,7 @@ import Navbar from '../../components/Navbar';
 import SubmitFilmModal from '../../components/SubmitFilmModal';
 import AuthModal from '../../AuthModal';
 import CommentSection from '../../components/CommentSection';
-import { Play, ArrowLeft, Film, Heart } from 'lucide-react';
+import { Play, Pause, Volume2, VolumeX, ArrowLeft, Film, Heart } from 'lucide-react';
 
 interface SeriesRecord {
   id: string;
@@ -26,6 +26,13 @@ interface EpisodeRecord {
   created_at?: string;
 }
 
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 export default function SeriesPage() {
   const { id: seriesId } = useParams<{ id: string }>();
   const [series, setSeries] = useState<SeriesRecord | null>(null);
@@ -36,6 +43,30 @@ export default function SeriesPage() {
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [loading, setLoading] = useState(supabaseConfigured);
+
+  // Custom stream player state (no native download menu)
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [streamError, setStreamError] = useState(false);
+
+  const streamSrc = activeVideo?.video_url
+    ? `/api/stream/${encodeURIComponent(activeVideo.id)}`
+    : '';
+
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setStreamError(false);
+
+    const el = videoRef.current;
+    if (!el || !streamSrc) return;
+
+    void el.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+  }, [activeVideo?.id, streamSrc]);
 
   useEffect(() => {
     if (!supabaseConfigured) return;
@@ -102,6 +133,39 @@ export default function SeriesPage() {
     }
   }
 
+  const togglePlay = () => {
+    const el = videoRef.current;
+    if (!el || streamError) return;
+    if (el.paused) {
+      void el.play().catch(() => setStreamError(true));
+      setIsPlaying(true);
+    } else {
+      el.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    setIsMuted(el.muted);
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextTime = Number(e.target.value);
+    const el = videoRef.current;
+    if (el) {
+      el.currentTime = nextTime;
+    }
+    setCurrentTime(nextTime);
+  };
+
+  const blockAction = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center font-mono text-xs uppercase tracking-widest">
@@ -115,7 +179,6 @@ export default function SeriesPage() {
       <Navbar onOpenSubmit={() => setIsSubmitOpen(true)} onOpenAuth={() => setIsAuthOpen(true)} />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-        
         <Link href="/" className="inline-flex items-center gap-1.5 text-xs text-amber-400 font-bold hover:underline">
           <ArrowLeft className="w-3.5 h-3.5" /> Back to Home
         </Link>
@@ -146,14 +209,91 @@ export default function SeriesPage() {
 
         {/* Video Player & Episode Playlist */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
           {/* Main Player Display */}
           <div className="lg:col-span-2 space-y-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden aspect-video relative flex items-center justify-center shadow-2xl">
-              {activeVideo?.video_url ? (
-                <video src={activeVideo.video_url} controls className="w-full h-full object-cover" />
+            <div
+              onContextMenu={blockAction}
+              onDragStart={blockAction}
+              className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden aspect-video relative flex flex-col justify-between p-4 shadow-2xl select-none"
+            >
+              <div className="z-20">
+                <span className="bg-slate-950/90 border border-amber-500/30 px-2.5 py-1 rounded text-[9px] font-mono text-amber-400">
+                  PROTECTED STREAM • NO DOWNLOAD
+                </span>
+              </div>
+
+              {streamSrc && streamError ? (
+                <div className="text-center p-8 my-auto space-y-2 z-10">
+                  <Film className="w-12 h-12 text-rose-400/70 mx-auto" />
+                  <p className="text-xs text-rose-400 font-mono">Stream unavailable or format not supported.</p>
+                </div>
+              ) : streamSrc ? (
+                <>
+                  <video
+                    ref={videoRef}
+                    src={streamSrc}
+                    preload="metadata"
+                    playsInline
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    onClick={togglePlay}
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                    onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+                    onEnded={() => setIsPlaying(false)}
+                    onError={() => {
+                      setIsPlaying(false);
+                      setStreamError(true);
+                    }}
+                    className="w-full h-full object-contain cursor-pointer"
+                  />
+
+                  <div className="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 flex items-center gap-3 z-20">
+                    <button
+                      type="button"
+                      onClick={togglePlay}
+                      className="w-8 h-8 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      aria-label={isPlaying ? 'Pause' : 'Play'}
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-4 h-4 fill-slate-950" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-slate-950 ml-0.5" />
+                      )}
+                    </button>
+
+                    <span className="text-[10px] font-mono text-slate-300 shrink-0">
+                      {formatTime(currentTime)}
+                    </span>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={duration || 0}
+                      step={0.1}
+                      value={Math.min(currentTime, duration || 0)}
+                      onChange={handleSeek}
+                      className="flex-1 accent-amber-500 cursor-pointer h-1.5"
+                      aria-label="Seek episode"
+                    />
+
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      {formatTime(duration)}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className="p-1.5 text-slate-300 hover:text-amber-400 transition-colors cursor-pointer shrink-0"
+                      aria-label={isMuted ? 'Unmute' : 'Mute'}
+                    >
+                      {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </>
               ) : (
-                <div className="text-center p-8 space-y-3">
+                <div className="text-center p-8 my-auto space-y-3">
                   <Film className="w-12 h-12 text-slate-700 mx-auto" />
                   <p className="text-xs text-slate-500 font-mono">Select an episode from the playlist to start watching.</p>
                 </div>
@@ -203,9 +343,7 @@ export default function SeriesPage() {
               })}
             </div>
           </div>
-
         </div>
-
       </main>
 
       <SubmitFilmModal isOpen={isSubmitOpen} onClose={() => setIsSubmitOpen(false)} />

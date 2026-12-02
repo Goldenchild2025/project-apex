@@ -12,6 +12,9 @@ import {
   Play,
   Film,
   Flame,
+  Maximize2,
+  Minimize2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import AuthModal from '../AuthModal';
 import SubmitFilmModal from '../components/SubmitFilmModal';
@@ -40,18 +43,141 @@ interface CreatorDrop {
   creator_name?: string;
   artist_name?: string;
   genre: string;
+  description?: string;
   upvotes: number;
   artwork_url?: string;
   video_url?: string;
   is_featured?: boolean;
+  tier?: string;
 }
 
 function normalizeDrops(rows: any[] | null): CreatorDrop[] {
-  return (rows ?? []).map((row) => ({
-    ...row,
-    artwork_url: row.artwork_url ?? undefined,
-    video_url: row.video_url ?? undefined,
-  }));
+  const seen = new Set<string>();
+  const normalized: CreatorDrop[] = [];
+
+  for (const row of rows ?? []) {
+    const id = String(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    normalized.push({
+      ...row,
+      id,
+      upvotes: Number(row.upvotes) || 0,
+      artwork_url: row.artwork_url ?? undefined,
+      video_url: row.video_url ?? undefined,
+    });
+  }
+
+  return normalized.sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0));
+}
+
+function CreatorDropCard({
+  drop,
+  onSelect,
+  onUpvote,
+}: {
+  drop: CreatorDrop;
+  onSelect: (drop: CreatorDrop) => void;
+  onUpvote: (id: string) => void;
+}) {
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+
+  const isImageUrl = Boolean(drop.video_url?.match(/\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i));
+  const hasMedia = Boolean(drop.video_url && !isImageUrl);
+  const isAudioFile = Boolean(drop.video_url?.match(/\.(mp3|wav|m4a|aac|ogg)(\?.*)?$/i));
+  const displayArtwork = drop.artwork_url || (isImageUrl ? drop.video_url : undefined);
+
+  return (
+    <div
+      onClick={() => onSelect(drop)}
+      className="bg-slate-900 hover:border-amber-500/40 border border-slate-800 rounded-2xl overflow-hidden cursor-pointer transition-all group flex flex-col justify-between shadow-lg select-none"
+    >
+      <div className="aspect-video w-full bg-gradient-to-br from-slate-950 via-slate-900 to-amber-950/60 relative overflow-hidden flex items-center justify-center border-b border-slate-800/80">
+        {displayArtwork ? (
+          <img
+            src={displayArtwork}
+            alt={drop.title}
+            draggable={false}
+            className={`w-full h-full transition-transform duration-300 pointer-events-none ${
+              fitMode === 'contain'
+                ? 'object-contain bg-slate-950 p-1.5'
+                : 'object-cover object-top group-hover:scale-105'
+            }`}
+          />
+        ) : (
+          <div className="w-full h-full bg-slate-950 flex items-center justify-center text-slate-600">
+            <ImageIcon className="w-10 h-10" />
+          </div>
+        )}
+
+        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 z-20">
+          <span className="bg-slate-950/90 backdrop-blur-sm border border-slate-800 text-[9px] font-mono font-bold text-amber-400 px-2.5 py-1 rounded-full uppercase truncate max-w-[68%]">
+            {drop.genre}
+          </span>
+
+          {displayArtwork && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setFitMode((prev) => (prev === 'cover' ? 'contain' : 'cover'));
+              }}
+              className="bg-slate-950/90 hover:bg-slate-900 text-slate-200 border border-slate-700 px-2 py-1 rounded-lg text-[9px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+              title={fitMode === 'contain' ? 'Fill Frame' : 'Show Full Poster'}
+            >
+              {fitMode === 'contain' ? (
+                <Maximize2 className="w-3 h-3" />
+              ) : (
+                <Minimize2 className="w-3 h-3" />
+              )}
+              <span>{fitMode === 'contain' ? 'Fill' : 'Full'}</span>
+            </button>
+          )}
+        </div>
+
+        {hasMedia && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/15 group-hover:bg-slate-950/30 transition-colors pointer-events-none">
+            <div className="w-12 h-12 rounded-full bg-amber-500/95 group-hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-xl shadow-amber-500/30 transition-transform group-hover:scale-105">
+              <Play className="w-5 h-5 fill-slate-950 ml-0.5" />
+            </div>
+          </div>
+        )}
+
+        <span className="absolute bottom-2.5 left-3 bg-slate-950/85 border border-amber-500/30 px-2 py-0.5 rounded text-[8px] font-mono text-amber-300 uppercase pointer-events-none">
+          {hasMedia ? (isAudioFile ? 'Audio Stream' : 'Video Stream') : 'Artwork'}
+        </span>
+      </div>
+
+      <div className="p-4 space-y-2.5 flex-1 flex flex-col justify-between">
+        <div className="space-y-1">
+          <h3 className="text-sm font-black text-white truncate group-hover:text-amber-400 transition-colors">
+            {drop.title}
+          </h3>
+          {drop.description && (
+            <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
+              {drop.description}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pt-2 border-t border-slate-800/80">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUpvote(drop.id);
+            }}
+            className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-bold cursor-pointer"
+          >
+            <Flame className="w-3.5 h-3.5 fill-amber-400" /> {drop.upvotes || 0} votes
+          </button>
+          <span className="text-cyan-400 uppercase font-bold">
+            {hasMedia ? 'Play Drop →' : 'View Drop →'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function CreatorContent() {
@@ -96,8 +222,26 @@ function CreatorContent() {
 
         resolvedProfile = profileData ?? null;
         resolvedDrops = normalizeDrops(dropsData);
+
+        // Fallback: if drops weren't linked by user_id yet, match by creator moniker
+        const fallbackMoniker = resolvedProfile?.moniker?.trim() || targetName;
+        if (resolvedDrops.length === 0 && fallbackMoniker) {
+          const [{ data: byCreator }, { data: byArtist }] = await Promise.all([
+            supabase
+              .from('films')
+              .select('*')
+              .ilike('creator_name', fallbackMoniker)
+              .order('upvotes', { ascending: false }),
+            supabase
+              .from('films')
+              .select('*')
+              .ilike('artist_name', fallbackMoniker)
+              .order('upvotes', { ascending: false }),
+          ]);
+          resolvedDrops = normalizeDrops([...(byCreator ?? []), ...(byArtist ?? [])]);
+        }
       } else if (targetName) {
-        const [{ data: profileData }, { data: dropsData }] = await Promise.all([
+        const [{ data: profileData }, { data: byCreator }, { data: byArtist }] = await Promise.all([
           supabase
             .from('profiles')
             .select('id, moniker, bio, subscription_tier, links')
@@ -108,10 +252,15 @@ function CreatorContent() {
             .select('*')
             .ilike('creator_name', targetName)
             .order('upvotes', { ascending: false }),
+          supabase
+            .from('films')
+            .select('*')
+            .ilike('artist_name', targetName)
+            .order('upvotes', { ascending: false }),
         ]);
 
         resolvedProfile = profileData ?? null;
-        resolvedDrops = normalizeDrops(dropsData);
+        resolvedDrops = normalizeDrops([...(byCreator ?? []), ...(byArtist ?? [])]);
       }
 
       if (!active) return;
@@ -122,10 +271,60 @@ function CreatorContent() {
 
     void loadCreatorHub();
 
+    const handleRefresh = () => {
+      void loadCreatorHub();
+    };
+    window.addEventListener('apex-film-added', handleRefresh);
+
     return () => {
       active = false;
+      window.removeEventListener('apex-film-added', handleRefresh);
     };
   }, [isPublicProfileView, targetUserId, targetName]);
+
+  async function handleUpvote(filmId: string) {
+    if (!supabaseConfigured) return;
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.user) {
+        setIsAuthOpen(true);
+        return;
+      }
+
+      const res = await fetch('/api/vote', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ filmId }),
+      });
+
+      const result = await res.json();
+      if (!res.ok) {
+        alert(result.error || 'You have already upvoted this drop across the platform!');
+        return;
+      }
+
+      const nextVotes = Number(result.newUpvotes);
+      setDrops((current) =>
+        current
+          .map((item) => (String(item.id) === String(filmId) ? { ...item, upvotes: nextVotes } : item))
+          .sort((a, b) => (b.upvotes || 0) - (a.upvotes || 0))
+      );
+
+      if (selectedFilm && String(selectedFilm.id) === String(filmId)) {
+        setSelectedFilm({ ...selectedFilm, upvotes: nextVotes });
+      }
+    } catch (err) {
+      console.error('Error recording upvote:', err);
+      alert('Failed to register vote.');
+    }
+  }
 
   // Public Creator Profile Hub View (/creator?id=... or /creator?name=...)
   if (isPublicProfileView) {
@@ -142,10 +341,10 @@ function CreatorContent() {
     const totalUpvotes = drops.reduce((sum, item) => sum + (item.upvotes || 0), 0);
 
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pt-14">
+      <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
         <Navbar onOpenAuth={() => setIsAuthOpen(true)} onOpenSubmit={() => setIsSubmitOpen(true)} />
 
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 sm:pt-28 pb-12 space-y-8">
           <Link
             href="/"
             className="inline-flex items-center gap-2 text-xs text-amber-400 font-bold hover:text-amber-300"
@@ -243,38 +442,12 @@ function CreatorContent() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {drops.map((drop) => (
-                  <div
+                  <CreatorDropCard
                     key={drop.id}
-                    onClick={() => setSelectedFilm(drop)}
-                    className="bg-slate-900 hover:border-amber-500/40 border border-slate-800 rounded-2xl overflow-hidden cursor-pointer transition-all group flex flex-col justify-between shadow-lg"
-                  >
-                    <div className="h-44 bg-slate-950 relative overflow-hidden flex items-center justify-center">
-                      {drop.artwork_url ? (
-                        <img
-                          src={drop.artwork_url}
-                          alt={drop.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      ) : (
-                        <Play className="w-8 h-8 text-amber-400" />
-                      )}
-                      <span className="absolute top-3 left-3 bg-slate-950/85 border border-slate-800 text-[9px] font-mono font-bold text-amber-400 px-2.5 py-1 rounded-full uppercase">
-                        {drop.genre}
-                      </span>
-                    </div>
-
-                    <div className="p-4 space-y-2">
-                      <h3 className="text-sm font-black text-white truncate group-hover:text-amber-400 transition-colors">
-                        {drop.title}
-                      </h3>
-                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                        <span className="inline-flex items-center gap-1 text-amber-400 font-bold">
-                          <Flame className="w-3.5 h-3.5" /> {drop.upvotes || 0} votes
-                        </span>
-                        <span className="text-cyan-400 uppercase font-bold">Play Drop →</span>
-                      </div>
-                    </div>
-                  </div>
+                    drop={drop}
+                    onSelect={(item) => setSelectedFilm(item)}
+                    onUpvote={(id) => void handleUpvote(id)}
+                  />
                 ))}
               </div>
             )}
@@ -283,9 +456,12 @@ function CreatorContent() {
 
         {selectedFilm && (
           <MediaPreviewModal
-            film={selectedFilm}
+            film={{
+              ...selectedFilm,
+              creator_name: selectedFilm.creator_name || selectedFilm.artist_name || displayName,
+            }}
             onClose={() => setSelectedFilm(null)}
-            onUpvote={async () => {}}
+            onUpvote={(id) => void handleUpvote(id)}
           />
         )}
         <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
@@ -296,9 +472,9 @@ function CreatorContent() {
 
   // Default /creator Studio Deployment View
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pt-14">
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans">
       <Navbar onOpenAuth={() => setIsAuthOpen(true)} onOpenSubmit={() => setIsSubmitOpen(true)} />
-      <main className="max-w-2xl mx-auto px-6 py-12 space-y-8">
+      <main className="max-w-2xl mx-auto px-6 pt-24 sm:pt-28 pb-12 space-y-8">
         <Link href="/" className="inline-flex items-center gap-2 text-xs text-amber-400 font-bold hover:underline">
           <ArrowLeft className="w-4 h-4" /> Back to Home
         </Link>

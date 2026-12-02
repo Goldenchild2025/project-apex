@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "type-check": "tsc --noEmit",
-    "audit": "node scripts/audit-project.js"
+    "audit": "node scripts/audit-project.js",
+    "test:leaderboard": "node scripts/test-leaderboard.cjs"
   },
   "dependencies": {
     "@stripe/stripe-js": "^10.0.0",
@@ -27,6 +28,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
+    "playwright": "1.65.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

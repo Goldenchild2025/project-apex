@@ -3,7 +3,18 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Trophy, Crown, Sparkles, Flame, Clock, Users, ChevronRight, ChevronLeft } from 'lucide-react';
+import {
+  Crown,
+  Sparkles,
+  Flame,
+  Clock,
+  Users,
+  ChevronRight,
+  ChevronLeft,
+  Play,
+  Maximize2,
+  Minimize2,
+} from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AuthModal from '../AuthModal';
 import SubmitFilmModal from '../components/SubmitFilmModal';
@@ -19,7 +30,9 @@ type FilmDrop = {
   upvotes: number;
   artwork_url?: string;
   video_url?: string;
+  description?: string;
   is_featured?: boolean;
+  tier?: string;
 };
 
 type WaitlistEntry = {
@@ -40,6 +53,10 @@ const PROJECT_APEX_GENRES = [
   'Esoteric / Spiritual Lofi',
   'Hyperpop & Glitchcore',
   'Synthwave',
+  'Reggae',
+  'Blues',
+  'Country',
+  'R&B',
   'AI Movies',
   'Short Films',
 ] as const;
@@ -51,7 +68,10 @@ function BattlesContent() {
 
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
-  const [selectedFilm, setSelectedFilm] = useState<any | null>(null);
+  const [selectedFilm, setSelectedFilm] = useState<FilmDrop | null>(null);
+
+  // Per-card aspect fit toggle ('cover' slices/fills 16:9 from top; 'contain' shows full poster/artwork)
+  const [fitModes, setFitModes] = useState<Record<string, 'cover' | 'contain'>>({});
 
   // Arena Drops & Scrolling State
   const [drops, setDrops] = useState<FilmDrop[]>([]);
@@ -77,7 +97,6 @@ function BattlesContent() {
 
     let active = true;
     const fetchArenaData = async () => {
-      // 1. Fetch waitlist
       const { data: waitlistData } = await supabase
         .from('battle_waitlist')
         .select('*')
@@ -85,7 +104,6 @@ function BattlesContent() {
 
       if (active && waitlistData) setWaitlist(waitlistData);
 
-      // 2. Fetch all films ordered by upvotes for scrolling matchups
       const { data: filmsData, error } = await supabase
         .from('films')
         .select('*')
@@ -93,20 +111,20 @@ function BattlesContent() {
 
       if (!active) return;
       if (!error && filmsData) {
+        const ordered = [...filmsData] as FilmDrop[];
         if (targetFilmId) {
-          const targetIndex = filmsData.findIndex((f) => String(f.id) === String(targetFilmId));
+          const targetIndex = ordered.findIndex((f) => String(f.id) === String(targetFilmId));
           if (targetIndex > 0) {
-            const [targetFilm] = filmsData.splice(targetIndex, 1);
-            filmsData.unshift(targetFilm);
+            const [targetFilm] = ordered.splice(targetIndex, 1);
+            ordered.unshift(targetFilm);
           }
         }
-        setDrops(filmsData);
+        setDrops(ordered);
       }
     };
 
     void fetchArenaData();
 
-    // Realtime sync for votes & new drops in the arena
     const channel = supabase
       .channel('public:films:battles')
       .on(
@@ -117,8 +135,13 @@ function BattlesContent() {
             setDrops((prev) =>
               prev.map((d) => (String(d.id) === String(payload.new.id) ? { ...d, ...payload.new } : d))
             );
+            setSelectedFilm((prev) =>
+              prev && String(prev.id) === String(payload.new.id) ? { ...prev, ...payload.new } : prev
+            );
           } else if (payload.eventType === 'INSERT') {
             setDrops((prev) => [payload.new as FilmDrop, ...prev]);
+          } else if (payload.eventType === 'DELETE') {
+            setDrops((prev) => prev.filter((d) => String(d.id) !== String(payload.old.id)));
           }
         }
       )
@@ -130,7 +153,6 @@ function BattlesContent() {
     };
   }, [targetFilmId]);
 
-  // Fetch user's existing votes from Supabase on mount/auth change
   useEffect(() => {
     if (!supabaseConfigured || !user) {
       setVotedMatchups({});
@@ -161,22 +183,36 @@ function BattlesContent() {
     };
   }, [user]);
 
-  // Safe Pairing Logic: Prevent drop from fighting itself
-  const champion = drops[currentIndex] || drops[0];
-  const candidateChallenger = drops[currentIndex + 1] || drops[0];
+  const toggleFitMode = (dropId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFitModes((prev) => ({
+      ...prev,
+      [dropId]: prev[dropId] === 'contain' ? 'cover' : 'contain',
+    }));
+  };
+
+  const genreDrops =
+    matchupGenre === 'all'
+      ? drops
+      : drops.filter((d) => (d.genre || '').toLowerCase() === matchupGenre.toLowerCase());
+
+  const pool = genreDrops.length > 0 ? genreDrops : drops;
+  const safeIndex = pool.length > 0 ? currentIndex % pool.length : 0;
+
+  const champion = pool[safeIndex] || null;
+  const candidateChallenger = pool.length > 1 ? pool[(safeIndex + 1) % pool.length] : null;
   const challenger =
-    drops.length > 1 && candidateChallenger?.id !== champion?.id
-      ? candidateChallenger
-      : null;
+    candidateChallenger && candidateChallenger.id !== champion?.id ? candidateChallenger : null;
 
   const handleNextMatchup = () => {
-    if (drops.length <= 2) return;
-    setCurrentIndex((prev) => (prev + 2 >= drops.length ? 0 : prev + 2));
+    if (pool.length <= 2) return;
+    setCurrentIndex((prev) => (prev + 2 >= pool.length ? 0 : prev + 2));
   };
 
   const handlePrevMatchup = () => {
-    if (drops.length <= 2) return;
-    setCurrentIndex((prev) => (prev - 2 < 0 ? Math.max(0, drops.length - 2) : prev - 2));
+    if (pool.length <= 2) return;
+    setCurrentIndex((prev) => (prev - 2 < 0 ? Math.max(0, pool.length - 2) : prev - 2));
   };
 
   const handleJoinWaitlist = async (e: React.FormEvent) => {
@@ -221,7 +257,7 @@ function BattlesContent() {
 
       if (data) {
         setWaitlist((prev) => [...prev, data]);
-        setSuccessMsg('🎉 Successfully locked into the Battle Arena queue!');
+        setSuccessMsg('Successfully locked into the Battle Arena queue!');
         setTrackTitle('');
       }
     } catch (err: any) {
@@ -263,6 +299,9 @@ function BattlesContent() {
       setDrops((prev) =>
         prev.map((d) => (String(d.id) === String(targetId) ? { ...d, upvotes: newVotes } : d))
       );
+      setSelectedFilm((prev) =>
+        prev && String(prev.id) === String(targetId) ? { ...prev, upvotes: newVotes } : prev
+      );
 
       if (supabaseConfigured) {
         await supabase
@@ -276,22 +315,29 @@ function BattlesContent() {
     }
   };
 
+  const blockAction = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   const filteredWaitlist =
     matchupGenre === 'all'
       ? waitlist
       : waitlist.filter((item) => item.genre.toLowerCase() === matchupGenre.toLowerCase());
 
-  const hasDrops = drops.length > 0;
+  const hasDrops = Boolean(champion);
 
   const championVoted = Boolean(champion && votedMatchups[String(champion.id)]);
   const challengerVoted = Boolean(challenger && votedMatchups[String(challenger.id)]);
+
+  const championFit = champion ? fitModes[String(champion.id)] || 'cover' : 'cover';
+  const challengerFit = challenger ? fitModes[String(challenger.id)] || 'cover' : 'cover';
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-amber-500 selection:text-slate-950 pt-14">
       <Navbar onOpenSubmit={() => setIsSubmitOpen(true)} onOpenAuth={() => setIsAuthOpen(true)} />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-12">
-        {/* Header & Matchup Scroller Controls */}
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border-b border-slate-800 pb-6">
           <div className="space-y-2">
             <Link href="/" className="inline-flex items-center gap-2 text-xs font-bold text-amber-400 hover:text-amber-300">
@@ -304,23 +350,25 @@ function BattlesContent() {
               Championship Battle Arena
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 max-w-xl">
-              Scroll through active matchups, test your virtual tracks, and vote in live community tournament rounds.
+              Scroll through active matchups, watch trailers or test virtual tracks, and vote in live community tournament rounds.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {hasDrops && drops.length > 2 && (
+            {pool.length > 2 && (
               <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 p-2 rounded-2xl shadow-xl">
                 <button
+                  type="button"
                   onClick={handlePrevMatchup}
                   className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-black uppercase flex items-center gap-1 cursor-pointer transition-all"
                 >
                   <ChevronLeft className="w-4 h-4" /> Prev
                 </button>
                 <span className="text-xs font-mono text-amber-400 px-2 font-bold whitespace-nowrap">
-                  Match {Math.floor(currentIndex / 2) + 1} of {Math.max(1, Math.ceil(drops.length / 2))}
+                  Match {Math.floor(safeIndex / 2) + 1} of {Math.max(1, Math.ceil(pool.length / 2))}
                 </span>
                 <button
+                  type="button"
                   onClick={handleNextMatchup}
                   className="px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase flex items-center gap-1 cursor-pointer transition-all shadow-md shadow-amber-500/20"
                 >
@@ -341,7 +389,6 @@ function BattlesContent() {
           </div>
         </div>
 
-        {/* Head-to-Head Arena Voting Cards */}
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-2xl relative overflow-hidden">
           <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
 
@@ -354,7 +401,10 @@ function BattlesContent() {
               <span className="text-[10px] font-black text-slate-400 uppercase whitespace-nowrap">Filter Matchup:</span>
               <select
                 value={matchupGenre}
-                onChange={(e) => setMatchupGenre(e.target.value)}
+                onChange={(e) => {
+                  setMatchupGenre(e.target.value);
+                  setCurrentIndex(0);
+                }}
                 className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-amber-400 font-bold focus:outline-none focus:border-amber-500 uppercase cursor-pointer"
               >
                 <option value="all">All Genres (Global)</option>
@@ -367,7 +417,7 @@ function BattlesContent() {
             </div>
           </div>
 
-          {!hasDrops ? (
+          {!hasDrops || !champion ? (
             <div className="w-full h-72 rounded-xl bg-slate-950 border border-slate-800 flex flex-col items-center justify-center p-6 text-center space-y-4">
               <span className="bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider">
                 Arena Empty
@@ -377,6 +427,7 @@ function BattlesContent() {
                 <p className="text-xs text-slate-400">Deploy a virtual drop to initialize the championship matchup.</p>
               </div>
               <button
+                type="button"
                 onClick={() => (user ? setIsSubmitOpen(true) : setIsAuthOpen(true))}
                 className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-6 py-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer shadow-lg shadow-amber-500/20"
               >
@@ -387,34 +438,96 @@ function BattlesContent() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 relative z-15">
               {/* Contender 1: REIGNING CHAMPION */}
               <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-6 flex flex-col justify-between transition-all space-y-4 shadow-xl">
-                <div className="w-full h-48 rounded-xl bg-gradient-to-br from-amber-500/30 via-orange-600/20 to-slate-900 border border-amber-500/40 flex items-center justify-center relative group overflow-hidden">
-                  <span className="absolute top-3 left-3 bg-amber-500 text-slate-950 font-black text-[10px] px-3 py-1 rounded-full uppercase shadow-md z-10">
-                    👑 Reigning Champion
-                  </span>
-                  {champion?.artwork_url ? (
-                    <img src={champion.artwork_url} alt={champion.title} className="w-full h-full object-cover" />
-                  ) : null}
-                  {champion?.video_url && (
-                    <button
-                      onClick={() => setSelectedFilm(champion)}
-                      className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 group-hover:scale-110 transition-transform cursor-pointer z-20"
-                      title="Preview & Play Stream"
-                    >
-                      ▶
-                    </button>
-                  )}
-                </div>
+                <div className="space-y-3">
+                  <div
+                    onContextMenu={blockAction}
+                    onDragStart={blockAction}
+                    className="w-full aspect-video rounded-xl bg-gradient-to-br from-amber-500/20 via-orange-600/15 to-slate-900 border border-amber-500/40 flex items-center justify-center relative group overflow-hidden select-none"
+                  >
+                    <span className="absolute top-3 left-3 bg-amber-500 text-slate-950 font-black text-[10px] px-3 py-1 rounded-full uppercase shadow-md z-10">
+                      Reigning Champion
+                    </span>
 
-                <div className="space-y-1">
-                  <span className="text-[9px] font-mono text-amber-400 uppercase font-black">{champion?.genre || 'Cyber Rap'}</span>
-                  <h3 className="text-lg font-black text-white flex items-center gap-2">
-                    {champion?.title || 'Untitled Drop'} <Crown className="w-4 h-4 text-amber-400 fill-amber-400" />
-                  </h3>
-                  <p className="text-xs text-slate-400 font-bold">By <span className="text-amber-400">{champion?.artist_name || 'King Ducko'}</span></p>
-                  <p className="text-[10px] text-slate-400 font-mono">Status: Defending Title ({champion?.upvotes || 0} Upvotes)</p>
+                    <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+                      {champion.tier === 'boost' && (
+                        <span className="bg-emerald-500 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded-full uppercase shadow-md">
+                          Boosted ($15)
+                        </span>
+                      )}
+                      {champion.artwork_url && (
+                        <button
+                          type="button"
+                          onClick={(e) => toggleFitMode(String(champion.id), e)}
+                          className="bg-slate-950/85 hover:bg-slate-900 text-amber-300 border border-amber-500/30 p-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                          title={championFit === 'contain' ? 'Fill Frame' : 'Show Full Poster'}
+                        >
+                          {championFit === 'contain' ? (
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <Minimize2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{championFit === 'contain' ? 'Fill' : 'Full'}</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {champion.artwork_url ? (
+                      <img
+                        src={champion.artwork_url}
+                        alt={champion.title}
+                        draggable={false}
+                        className={`w-full h-full pointer-events-none transition-all ${
+                          championFit === 'contain'
+                            ? 'object-contain bg-slate-950 p-1'
+                            : 'object-cover object-top'
+                        }`}
+                      />
+                    ) : (
+                      <span className="text-xs font-mono text-slate-500 uppercase">No Poster Attached</span>
+                    )}
+
+                    {(champion.video_url || champion.artwork_url) && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFilm(champion)}
+                        className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 group-hover:scale-110 transition-transform cursor-pointer z-20"
+                        title="Open Player & Preview"
+                      >
+                        <Play className="w-5 h-5 fill-slate-950 ml-0.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] font-mono text-amber-400 uppercase font-black">
+                        {champion.genre || 'Cyber Rap'}
+                      </span>
+                      {(champion.video_url || champion.artwork_url) && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFilm(champion)}
+                          className="text-[10px] font-bold text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+                        >
+                          {champion.video_url ? 'Watch Trailer' : 'Open Drop Preview'}
+                        </button>
+                      )}
+                    </div>
+                    <h3 className="text-lg font-black text-white flex items-center gap-2">
+                      {champion.title || 'Untitled Drop'}{' '}
+                      <Crown className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
+                    </h3>
+                    <p className="text-xs text-slate-400 font-bold">
+                      By <span className="text-amber-400">{champion.artist_name || 'King Ducko'}</span>
+                    </p>
+                    <p className="text-[10px] text-slate-400 font-mono">
+                      Status: Defending Title ({champion.upvotes || 0} Upvotes)
+                    </p>
+                  </div>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => handleVote(champion.id, champion.upvotes)}
                   disabled={championVoted}
                   className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
@@ -430,32 +543,93 @@ function BattlesContent() {
               {/* Contender 2: OPEN CHALLENGER OR WAITING SLOT */}
               {challenger ? (
                 <div className="bg-slate-950 border border-cyan-500/40 rounded-2xl p-6 flex flex-col justify-between transition-all space-y-4 shadow-xl">
-                  <div className="w-full h-48 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/30 border border-cyan-500/40 flex items-center justify-center relative group overflow-hidden">
-                    <span className="absolute top-3 left-3 bg-cyan-500 text-slate-950 font-black text-[10px] px-3 py-1 rounded-full uppercase shadow-md z-10">
-                      ⚡ Open Challenger
-                    </span>
-                    {challenger?.artwork_url ? (
-                      <img src={challenger.artwork_url} alt={challenger.title} className="w-full h-full object-cover" />
-                    ) : null}
-                    {challenger?.video_url && (
-                      <button
-                        onClick={() => setSelectedFilm(challenger)}
-                        className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-cyan-500 text-slate-950 flex items-center justify-center shadow-lg shadow-cyan-500/30 group-hover:scale-110 transition-transform cursor-pointer z-20"
-                        title="Preview & Play Stream"
-                      >
-                        ▶
-                      </button>
-                    )}
-                  </div>
+                  <div className="space-y-3">
+                    <div
+                      onContextMenu={blockAction}
+                      onDragStart={blockAction}
+                      className="w-full aspect-video rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 border border-cyan-500/40 flex items-center justify-center relative group overflow-hidden select-none"
+                    >
+                      <span className="absolute top-3 left-3 bg-cyan-500 text-slate-950 font-black text-[10px] px-3 py-1 rounded-full uppercase shadow-md z-10">
+                        Open Challenger
+                      </span>
 
-                  <div className="space-y-1">
-                    <span className="text-[9px] font-mono text-cyan-400 uppercase font-black">{challenger?.genre || 'Synthwave'}</span>
-                    <h3 className="text-lg font-black text-white">{challenger?.title || 'Challenger Drop'}</h3>
-                    <p className="text-xs text-slate-400 font-bold">By <span className="text-cyan-400">{challenger?.artist_name || 'Challenger'}</span></p>
-                    <p className="text-[10px] text-slate-400 font-mono">Status: Seeking Upset ({challenger?.upvotes || 0} Upvotes)</p>
+                      <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
+                        {challenger.tier === 'boost' && (
+                          <span className="bg-emerald-500 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded-full uppercase shadow-md">
+                            Boosted ($15)
+                          </span>
+                        )}
+                        {challenger.artwork_url && (
+                          <button
+                            type="button"
+                            onClick={(e) => toggleFitMode(String(challenger.id), e)}
+                            className="bg-slate-950/85 hover:bg-slate-900 text-cyan-300 border border-cyan-500/30 p-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                            title={challengerFit === 'contain' ? 'Fill Frame' : 'Show Full Poster'}
+                          >
+                            {challengerFit === 'contain' ? (
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <Minimize2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{challengerFit === 'contain' ? 'Fill' : 'Full'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {challenger.artwork_url ? (
+                        <img
+                          src={challenger.artwork_url}
+                          alt={challenger.title}
+                          draggable={false}
+                          className={`w-full h-full pointer-events-none transition-all ${
+                            challengerFit === 'contain'
+                              ? 'object-contain bg-slate-950 p-1'
+                              : 'object-cover object-top'
+                          }`}
+                        />
+                      ) : (
+                        <span className="text-xs font-mono text-slate-500 uppercase">No Poster Attached</span>
+                      )}
+
+                      {(challenger.video_url || challenger.artwork_url) && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFilm(challenger)}
+                          className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-cyan-500 text-slate-950 flex items-center justify-center shadow-lg shadow-cyan-500/30 group-hover:scale-110 transition-transform cursor-pointer z-20"
+                          title="Open Player & Preview"
+                        >
+                          <Play className="w-5 h-5 fill-slate-950 ml-0.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9px] font-mono text-cyan-400 uppercase font-black">
+                          {challenger.genre || 'Synthwave'}
+                        </span>
+                        {(challenger.video_url || challenger.artwork_url) && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedFilm(challenger)}
+                            className="text-[10px] font-bold text-cyan-300 hover:text-cyan-200 underline underline-offset-2 cursor-pointer"
+                          >
+                            {challenger.video_url ? 'Watch Trailer' : 'Open Drop Preview'}
+                          </button>
+                        )}
+                      </div>
+                      <h3 className="text-lg font-black text-white">{challenger.title || 'Challenger Drop'}</h3>
+                      <p className="text-xs text-slate-400 font-bold">
+                        By <span className="text-cyan-400">{challenger.artist_name || 'King Ducko'}</span>
+                      </p>
+                      <p className="text-[10px] text-slate-400 font-mono">
+                        Status: Seeking Upset ({challenger.upvotes || 0} Upvotes)
+                      </p>
+                    </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => handleVote(challenger.id, challenger.upvotes)}
                     disabled={challengerVoted}
                     className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
@@ -477,6 +651,7 @@ function BattlesContent() {
                     <p className="text-xs text-slate-400">Waiting for a second track or another creator to lock into the queue.</p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => (user ? setIsSubmitOpen(true) : setIsAuthOpen(true))}
                     className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black px-6 py-2.5 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer shadow-lg shadow-cyan-500/20"
                   >
@@ -490,7 +665,6 @@ function BattlesContent() {
 
         {/* BATTLE ARENA WAITLIST & QUEUE SECTION */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Join Form */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl h-fit">
             <div className="space-y-1">
               <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -544,7 +718,6 @@ function BattlesContent() {
             </form>
           </div>
 
-          {/* Live Queue Feed */}
           <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -585,13 +758,15 @@ function BattlesContent() {
         </div>
       </main>
 
-      {/* Global Media Preview Modal */}
       {selectedFilm && (
         <MediaPreviewModal
-          film={selectedFilm}
+          film={{
+            ...selectedFilm,
+            creator_name: selectedFilm.artist_name,
+          }}
           onClose={() => setSelectedFilm(null)}
           onUpvote={async (id) => {
-            console.log('Upvoted from battle modal:', id);
+            await handleVote(id, selectedFilm.upvotes);
           }}
         />
       )}

@@ -2,38 +2,49 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, CheckCircle2, Flame, Award } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Flame, Award, Play, ExternalLink } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AuthModal from '../AuthModal';
 import SubmitFilmModal from '../components/SubmitFilmModal';
+import MediaPreviewModal from '../components/MediaPreviewModal';
 import { createClient, supabaseConfigured } from '@/lib/supabaseClient';
 
 interface AwardNominee {
   id: string;
-  category: string;
+  category: 'artist' | 'video';
   name: string;
   subtitle: string;
+  eyebrow: string;
   baseVotes: number;
   votes: number;
+  creatorHref?: string;
+  tier?: string;
+  film?: {
+    id: string;
+    user_id?: string;
+    title: string;
+    genre?: string;
+    description?: string;
+    video_url?: string;
+    upvotes?: number;
+    creator_name?: string;
+    ai_model?: string;
+    tier?: string;
+  };
 }
 
-const INITIAL_NOMINEES: AwardNominee[] = [
-  { id: 'artist-jax', category: 'artist', name: 'Jax Cypher', subtitle: 'Undefeated 601 Trap / Anthem Series', baseVotes: 3420, votes: 3420 },
-  { id: 'artist-byte', category: 'artist', name: 'ByteRider', subtitle: 'Cyberpunk Synthwave & Glitch Sagas', baseVotes: 1285, votes: 1285 },
-  { id: 'video-jax', category: 'video', name: '601 Cypher (Episode 2: Capital Siege)', subtitle: 'Sora 4K Cinematic 808 Battle', baseVotes: 2150, votes: 2150 },
-  { id: 'video-byte', category: 'video', name: 'Cyberpunk Anthem X', subtitle: 'Suno v3.5 Neural Beats', baseVotes: 980, votes: 980 },
-];
-
 export default function AwardsPage() {
-  const [nominees, setNominees] = useState<AwardNominee[]>(INITIAL_NOMINEES);
+  const [artistNominees, setArtistNominees] = useState<AwardNominee[]>([]);
+  const [videoNominees, setVideoNominees] = useState<AwardNominee[]>([]);
   const [votedCategories, setVotedCategories] = useState<Record<string, string>>({});
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
+  const [selectedFilm, setSelectedFilm] = useState<AwardNominee['film'] | null>(null);
   const [submittingCategory, setSubmittingCategory] = useState<string | null>(null);
   const [loading, setLoading] = useState(supabaseConfigured);
 
-  const loadVotesAndUser = useCallback(async () => {
+  const loadBallotData = useCallback(async () => {
     if (!supabaseConfigured) {
       setLoading(false);
       return;
@@ -47,36 +58,157 @@ export default function AwardsPage() {
     const activeUserId = user?.id ?? null;
     setCurrentUserId(activeUserId);
 
-    const { data, error } = await supabase
-      .from('award_votes')
-      .select('user_id, category_id, nominee_id');
+    const [{ data: filmsData }, { data: profilesData }, { data: votesData }] = await Promise.all([
+      supabase
+        .from('films')
+        .select('*')
+        .order('upvotes', { ascending: false })
+        .limit(20),
+      supabase
+        .from('profiles')
+        .select('id, moniker, region, bio'),
+      supabase
+        .from('award_votes')
+        .select('user_id, category_id, nominee_id'),
+    ]);
 
-    if (!error && data) {
-      const tally: Record<string, number> = {};
-      const userVotes: Record<string, string> = {};
+    const tally: Record<string, number> = {};
+    const userVotes: Record<string, string> = {};
 
-      for (const row of data as Array<{
-        user_id: string;
-        category_id: string;
-        nominee_id: string;
-      }>) {
-        if (row.nominee_id) {
-          tally[row.nominee_id] = (tally[row.nominee_id] || 0) + 1;
-        }
-        if (activeUserId && row.user_id === activeUserId && row.category_id && row.nominee_id) {
-          userVotes[row.category_id] = row.nominee_id;
-        }
+    for (const row of (votesData as Array<{
+      user_id: string;
+      category_id: string;
+      nominee_id: string;
+    }>) || []) {
+      if (row.nominee_id) {
+        tally[row.nominee_id] = (tally[row.nominee_id] || 0) + 1;
       }
-
-      setNominees(
-        INITIAL_NOMINEES.map((n) => ({
-          ...n,
-          votes: n.baseVotes + (tally[n.id] || 0),
-        }))
-      );
-      setVotedCategories(userVotes);
+      if (activeUserId && row.user_id === activeUserId && row.category_id && row.nominee_id) {
+        userVotes[row.category_id] = row.nominee_id;
+      }
     }
 
+    const profilesById = new Map<string, { moniker?: string; region?: string; bio?: string }>();
+    for (const p of (profilesData as Array<{
+      id: string;
+      moniker?: string;
+      region?: string;
+      bio?: string;
+    }>) || []) {
+      profilesById.set(p.id, p);
+    }
+
+    const realFilms = (filmsData as any[]) || [];
+
+    // 1. Build Virtual Artist of the Year nominees from real creators
+    const creatorMap = new Map<
+      string,
+      {
+        nomineeId: string;
+        name: string;
+        region: string;
+        subtitle: string;
+        baseVotes: number;
+        dropCount: number;
+        creatorHref: string;
+      }
+    >();
+
+    for (const film of realFilms) {
+      const profile = film.user_id ? profilesById.get(film.user_id) : undefined;
+      const name =
+        profile?.moniker?.trim() ||
+        film.creator_name?.trim() ||
+        film.artist_name?.trim() ||
+        'Apex Creator';
+      const key = film.user_id ? `user:${film.user_id}` : `name:${name.toLowerCase()}`;
+      const nomineeId = film.user_id
+        ? `artist-${film.user_id}`
+        : `artist-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
+      const creatorHref = film.user_id
+        ? `/creator?id=${encodeURIComponent(film.user_id)}`
+        : `/creator?name=${encodeURIComponent(name)}`;
+
+      const existing = creatorMap.get(key);
+      if (existing) {
+        existing.baseVotes += Number(film.upvotes) || 0;
+        existing.dropCount += 1;
+      } else {
+        creatorMap.set(key, {
+          nomineeId,
+          name,
+          region: profile?.region?.trim() || 'GLOBAL REALM',
+          subtitle:
+            profile?.bio?.trim() ||
+            `Featured Drop: ${film.title}${film.genre ? ` (${film.genre})` : ''}`,
+          baseVotes: Number(film.upvotes) || 0,
+          dropCount: 1,
+          creatorHref,
+        });
+      }
+    }
+
+    const dynamicArtists: AwardNominee[] = Array.from(creatorMap.values())
+      .map((c) => {
+        const ballotVotes = tally[c.nomineeId] || 0;
+        return {
+          id: c.nomineeId,
+          category: 'artist' as const,
+          name: c.name,
+          subtitle: c.subtitle,
+          eyebrow: `${c.region.toUpperCase()} • ${c.dropCount} ${c.dropCount === 1 ? 'DROP' : 'DROPS'}`,
+          baseVotes: c.baseVotes,
+          votes: c.baseVotes + ballotVotes,
+          creatorHref: c.creatorHref,
+        };
+      })
+      .sort((a, b) => b.votes - a.votes)
+      .slice(0, 4);
+
+    // 2. Build Best AI Music Video & Cinematic Drop nominees from real drops
+    const dynamicVideos: AwardNominee[] = realFilms
+      .slice(0, 4)
+      .map((film) => {
+        const nomineeId = `video-${film.id}`;
+        const creatorName =
+          (film.user_id && profilesById.get(film.user_id)?.moniker?.trim()) ||
+          film.creator_name ||
+          film.artist_name ||
+          'Apex Creator';
+        const baseVotes = Number(film.upvotes) || 0;
+        const ballotVotes = tally[nomineeId] || 0;
+
+        return {
+          id: nomineeId,
+          category: 'video' as const,
+          name: film.title,
+          subtitle:
+            film.description?.trim() ||
+            `${film.ai_model || 'AI Studio'} • ${film.genre || 'AI Media'}`,
+          eyebrow: `${creatorName.toUpperCase()} DROP`,
+          baseVotes,
+          votes: baseVotes + ballotVotes,
+          tier: film.tier,
+          film: {
+            id: String(film.id),
+            user_id: film.user_id,
+            title: film.title,
+            genre: film.genre,
+            description: film.description,
+            video_url: film.video_url,
+            upvotes: baseVotes,
+            creator_name: creatorName,
+            ai_model: film.ai_model,
+            tier: film.tier,
+          },
+        };
+      })
+      .sort((a, b) => b.votes - a.votes);
+
+    setArtistNominees(dynamicArtists);
+    setVideoNominees(dynamicVideos);
+    setVotedCategories(userVotes);
     setLoading(false);
   }, []);
 
@@ -85,7 +217,7 @@ export default function AwardsPage() {
 
     const init = async () => {
       if (!active) return;
-      await loadVotesAndUser();
+      await loadBallotData();
     };
 
     void init();
@@ -101,18 +233,28 @@ export default function AwardsPage() {
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       setCurrentUserId(session?.user?.id ?? null);
-      void loadVotesAndUser();
+      void loadBallotData();
     });
 
+    const handleFilmAdded = () => {
+      if (active) void loadBallotData();
+    };
+    window.addEventListener('apex-film-added', handleFilmAdded);
+
     const channel = supabase
-      .channel('public:award_votes')
+      .channel('public:awards:live')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'award_votes' },
         () => {
-          if (active) {
-            void loadVotesAndUser();
-          }
+          if (active) void loadBallotData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'films' },
+        () => {
+          if (active) void loadBallotData();
         }
       )
       .subscribe();
@@ -120,11 +262,46 @@ export default function AwardsPage() {
     return () => {
       active = false;
       authListener.subscription.unsubscribe();
+      window.removeEventListener('apex-film-added', handleFilmAdded);
       void supabase.removeChannel(channel);
     };
-  }, [loadVotesAndUser]);
+  }, [loadBallotData]);
 
-  async function handleVote(categoryId: string, nomineeId: string) {
+  async function handleFilmUpvote(filmId: string) {
+    if (!supabaseConfigured) return;
+
+    const supabase = createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (!session?.user) {
+      setIsAuthOpen(true);
+      return;
+    }
+
+    const res = await fetch('/api/vote', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ filmId }),
+    });
+
+    const result = await res.json();
+    if (!res.ok) {
+      alert(result.error || 'Could not record upvote.');
+      return;
+    }
+
+    if (selectedFilm && String(selectedFilm.id) === String(filmId)) {
+      setSelectedFilm({ ...selectedFilm, upvotes: result.newUpvotes });
+    }
+    await loadBallotData();
+  }
+
+  async function handleVote(categoryId: 'artist' | 'video', nomineeId: string) {
     if (votedCategories[categoryId]) {
       alert(
         `You have already cast your official vote for the ${
@@ -134,9 +311,7 @@ export default function AwardsPage() {
       return;
     }
 
-    if (!supabaseConfigured) {
-      return;
-    }
+    if (!supabaseConfigured) return;
 
     const supabase = createClient();
     const {
@@ -152,17 +327,15 @@ export default function AwardsPage() {
     setSubmittingCategory(categoryId);
 
     try {
-      const { error } = await supabase
-        .from('award_votes')
-        .insert({
-          user_id: activeUserId,
-          category_id: categoryId,
-          nominee_id: nomineeId,
-        });
+      const { error } = await supabase.from('award_votes').insert({
+        user_id: activeUserId,
+        category_id: categoryId,
+        nominee_id: nomineeId,
+      });
 
       if (error) {
         if (error.code === '23505') {
-          await loadVotesAndUser();
+          await loadBallotData();
           alert('Your vote for this category is already recorded.');
           return;
         }
@@ -172,20 +345,17 @@ export default function AwardsPage() {
       }
 
       setVotedCategories((prev) => ({ ...prev, [categoryId]: nomineeId }));
-      await loadVotesAndUser();
+      await loadBallotData();
     } finally {
       setSubmittingCategory(null);
     }
   }
 
-  const artistNominees = nominees.filter((n) => n.category === 'artist');
-  const videoNominees = nominees.filter((n) => n.category === 'video');
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-amber-500 selection:text-slate-950">
       <Navbar onOpenSubmit={() => setIsSubmitOpen(true)} onOpenAuth={() => setIsAuthOpen(true)} />
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-28 sm:pt-32 pb-16 space-y-10">
         <div className="space-y-4">
           <Link href="/" className="inline-flex items-center gap-1.5 text-xs text-amber-400 font-bold hover:underline">
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Explore
@@ -208,7 +378,20 @@ export default function AwardsPage() {
 
         {loading ? (
           <div className="text-center py-20 text-slate-500 text-xs font-mono uppercase tracking-widest">
-            Loading awards ballot...
+            Loading live awards ballot...
+          </div>
+        ) : artistNominees.length === 0 && videoNominees.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center space-y-4">
+            <p className="text-xs sm:text-sm text-slate-400">
+              No live drops or creators are on the ballot yet. Publish a drop to enter the Monthly Apex Awards.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsSubmitOpen(true)}
+              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer"
+            >
+              Submit First Drop
+            </button>
           </div>
         ) : (
           <div className="space-y-10">
@@ -225,7 +408,9 @@ export default function AwardsPage() {
 
               <div className="space-y-2">
                 <h2 className="text-2xl font-black text-white uppercase">Virtual Artist of the Year</h2>
-                <p className="text-xs text-slate-400">Recognizing the most influential AI persona driving the digital ecosystem forward.</p>
+                <p className="text-xs text-slate-400">
+                  Recognizing the most influential AI persona driving the digital ecosystem forward.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -233,6 +418,7 @@ export default function AwardsPage() {
                   const hasVotedThisCat = votedCategories['artist'] === nominee.id;
                   const isLocked = Boolean(votedCategories['artist']);
                   const isSubmitting = submittingCategory === 'artist';
+
                   return (
                     <div
                       key={nominee.id}
@@ -241,21 +427,33 @@ export default function AwardsPage() {
                       }`}
                     >
                       <div className="space-y-2">
-                        <span className="text-[9px] font-mono font-bold text-amber-400 uppercase tracking-widest">
-                          {nominee.id === 'artist-jax' ? 'JACKSON, MS' : 'ATLANTA, GA'}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-mono font-bold text-amber-400 uppercase tracking-widest">
+                            {nominee.eyebrow}
+                          </span>
+                          {nominee.creatorHref && (
+                            <Link
+                              href={nominee.creatorHref}
+                              className="text-[10px] font-bold text-slate-400 hover:text-amber-400 inline-flex items-center gap-1"
+                            >
+                              Profile <ExternalLink className="w-3 h-3" />
+                            </Link>
+                          )}
+                        </div>
                         <h3 className="text-xl font-black text-white">{nominee.name}</h3>
-                        <p className="text-xs text-slate-400 italic">“{nominee.subtitle}”</p>
+                        <p className="text-xs text-slate-400 italic line-clamp-2">“{nominee.subtitle}”</p>
                       </div>
 
-                      <div className="pt-4 border-t border-slate-900 flex items-center justify-between">
+                      <div className="pt-4 border-t border-slate-900 flex items-center justify-between gap-3">
                         <span className="text-xs font-mono text-slate-400 flex items-center gap-1.5 font-bold">
-                          <Flame className="w-3.5 h-3.5 text-amber-400 fill-amber-400" /> {nominee.votes.toLocaleString()} Community Votes
+                          <Flame className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />{' '}
+                          {nominee.votes.toLocaleString()} Community Votes
                         </span>
                         <button
+                          type="button"
                           onClick={() => handleVote('artist', nominee.id)}
                           disabled={isLocked || isSubmitting}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
                             hasVotedThisCat
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                               : isLocked || isSubmitting
@@ -286,7 +484,9 @@ export default function AwardsPage() {
 
               <div className="space-y-2">
                 <h2 className="text-2xl font-black text-white uppercase">Best AI Music Video & Cinematic Drop</h2>
-                <p className="text-xs text-slate-400">The highest-fidelity visual storytelling paired with generative audio specs.</p>
+                <p className="text-xs text-slate-400">
+                  The highest-fidelity visual storytelling paired with generative audio specs.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -294,6 +494,7 @@ export default function AwardsPage() {
                   const hasVotedThisCat = votedCategories['video'] === nominee.id;
                   const isLocked = Boolean(votedCategories['video']);
                   const isSubmitting = submittingCategory === 'video';
+
                   return (
                     <div
                       key={nominee.id}
@@ -302,21 +503,41 @@ export default function AwardsPage() {
                       }`}
                     >
                       <div className="space-y-2">
-                        <span className="text-[9px] font-mono font-bold text-cyan-400 uppercase tracking-widest">
-                          {nominee.id === 'video-jax' ? 'JAX CYPHER DROP' : 'BYTERIDER DROP'}
-                        </span>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[9px] font-mono font-bold text-cyan-400 uppercase tracking-widest">
+                              {nominee.eyebrow}
+                            </span>
+                            {nominee.tier === 'boost' && (
+                              <span className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[8px] font-black px-2 py-0.5 rounded-full uppercase">
+                                Boosted ($15)
+                              </span>
+                            )}
+                          </div>
+                          {nominee.film && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedFilm(nominee.film || null)}
+                              className="text-[10px] font-bold text-slate-300 hover:text-cyan-400 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Play className="w-3 h-3 fill-current" /> Preview Drop
+                            </button>
+                          )}
+                        </div>
                         <h3 className="text-xl font-black text-white">{nominee.name}</h3>
-                        <p className="text-xs text-slate-400 italic">“{nominee.subtitle}”</p>
+                        <p className="text-xs text-slate-400 italic line-clamp-2">“{nominee.subtitle}”</p>
                       </div>
 
-                      <div className="pt-4 border-t border-slate-900 flex items-center justify-between">
+                      <div className="pt-4 border-t border-slate-900 flex items-center justify-between gap-3">
                         <span className="text-xs font-mono text-slate-400 flex items-center gap-1.5 font-bold">
-                          <Flame className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400" /> {nominee.votes.toLocaleString()} Community Votes
+                          <Flame className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400" />{' '}
+                          {nominee.votes.toLocaleString()} Community Votes
                         </span>
                         <button
+                          type="button"
                           onClick={() => handleVote('video', nominee.id)}
                           disabled={isLocked || isSubmitting}
-                          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer ${
+                          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
                             hasVotedThisCat
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                               : isLocked || isSubmitting
@@ -336,6 +557,14 @@ export default function AwardsPage() {
           </div>
         )}
       </main>
+
+      {selectedFilm && (
+        <MediaPreviewModal
+          film={selectedFilm}
+          onClose={() => setSelectedFilm(null)}
+          onUpvote={(id) => void handleFilmUpvote(id)}
+        />
+      )}
 
       <SubmitFilmModal isOpen={isSubmitOpen} onClose={() => setIsSubmitOpen(false)} />
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />

@@ -1,38 +1,41 @@
-'use client';
+﻿'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { 
-  Film, 
-  Trophy, 
-  Crown, 
-  Sparkles, 
-  LayoutDashboard, 
-  Upload, 
-  X, 
-  Play, 
-  Music, 
-  Disc, 
-  Flame, 
-  Radio, 
-  HelpCircle, 
-  Search, 
-  TrendingUp, 
-  Headphones, 
-  MessageSquare, 
+import {
+  Film,
+  Trophy,
+  Crown,
+  Sparkles,
+  LayoutDashboard,
+  Upload,
+  X,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  Disc,
+  Flame,
+  HelpCircle,
+  Search,
   ChevronRight,
   ChevronLeft,
   CheckCircle2,
-  Plus,
   ChevronDown,
   ChevronUp,
   Send,
-  ThumbsUp
+  ThumbsUp,
+  MessageSquare,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import AuthModal from './AuthModal';
 import LiveStation from './components/LiveStation';
 import { useAuth } from '@/lib/AuthProvider';
+import { useRadio } from '@/lib/RadioProvider';
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient';
 import { handleVote as submitVote } from '@/lib/voting';
 
@@ -46,19 +49,32 @@ const PROJECT_APEX_GENRES = [
   'Esoteric / Spiritual Lofi',
   'Hyperpop & Glitchcore',
   'Synthwave',
+  'Reggae',
+  'Blues',
+  'Country',
+  'R&B',
   'AI Movies',
   'Short Films',
+  'AI TV Shows',
+  'Episodic Series',
+  'Animated Episodes',
 ] as const;
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [activeTab, setActiveTab] = useState<'faq' | 'ticket'>('faq');
   const [searchQuery, setSearchQuery] = useState('');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  // Ticket form states
   const [ticketName, setTicketName] = useState('');
   const [ticketEmail, setTicketEmail] = useState('');
-  const [ticketCategory, setTicketCategory] = useState('Billing & Stripe Tiers ($25 / $75)');
+  const [ticketCategory, setTicketCategory] = useState('Parental & Teen Controls / PIN');
   const [ticketMessage, setTicketMessage] = useState('');
   const [ticketSubmitted, setTicketSubmitted] = useState(false);
 
@@ -66,42 +82,55 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
 
   const faqs = [
     {
-      q: "WHAT IS PROJECT-APEX?",
-      a: "Project-Apex is an elite web-based AI film festival and virtual artist ecosystem. Creators can publish drops, compete in live battle arenas, climb global leaderboards, and utilize our AI Studio Prompt Generator."
+      q: 'HOW DO PARENTAL & TEEN CONTROLS WORK?',
+      a: 'In the Creator Dashboard under Parental & Teen Controls, guardians can set an age tier: Under 13 (COPPA Safe Mode with G-only content and locked uploads/purchases), Teen 13–17 (PG-13 / Teen (T) ceiling with locked paid tiers and boosts), or 18+ Unrestricted. Guardians can also add a Parent/Guardian email, toggle upload or purchase locks ($15–$75/mo), and protect all settings behind a 4-digit Parent PIN.',
     },
     {
-      q: "HOW DOES THE $25 FEATURED SPOTLIGHT BOOST WORK?",
-      a: "The $25 featured film boost via Stripe checkout instantly pins your drop to the homepage spotlight rotation and grants priority visibility across community feeds."
+      q: 'WHAT IF A GUARDIAN FORGETS THEIR 4-DIGIT PARENT PIN?',
+      a: 'To protect youth accounts from unauthorized bypasses, a forgotten 4-digit Parent PIN requires guardian verification. Open the Contact Support tab, choose "Parental & Teen Controls / PIN", and submit a request using your registered Parent/Guardian email address.',
     },
     {
-      q: "WHAT IS INCLUDED IN THE $75 PRO PASS?",
-      a: "The $75/mo Pro Pass grants unlimited AI movie hosting, priority rendering infrastructure, high-speed streaming bandwidth, and automatic entry into all championship tournament brackets."
+      q: 'WHAT IS PROJECT-APEX?',
+      a: 'Project-Apex is an elite web-based AI film festival and virtual artist ecosystem. Creators can publish drops, compete in live battle arenas, climb global leaderboards, and utilize our AI Studio Prompt Generator.',
     },
     {
-      q: "WHAT SEPARATES THE $75 PRO PASS FROM THE $25 FEATURED SPOTLIGHT?",
-      a: "The $25 Featured Spotlight is a one-time per-drop boost that instantly pins an individual track or film to the homepage rotation. In contrast, the $75/mo Pro Pass is a comprehensive monthly subscription granting unlimited AI movie hosting, priority rendering infrastructure, high-speed streaming bandwidth, and automatic entry into all championship tournament brackets."
+      q: 'HOW DOES THE $15 QUICK BOOST WORK?',
+      a: 'The $15 Quick Boost gives an existing or newly published drop an immediate visibility nudge across the feed and battle/chart surfaces via Stripe checkout.',
     },
     {
-      q: "WHY ARE AI MOVIES RESTRICTED TO PAID TIERS ($25 / $75)?",
-      a: "Long-form AI cinematic movies require dedicated rendering infrastructure, high-speed streaming bandwidth, and priority homepage spotlight pinning. Therefore, the Standard ($0) free tier is reserved for audio tracks, shorts, and community ballots, while AI Movies utilize our Featured Spotlight ($25) or Pro Pass ($75/mo) tiers."
+      q: 'HOW DOES THE $25 FEATURED SPOTLIGHT BOOST WORK?',
+      a: 'The $25 featured film boost via Stripe checkout instantly pins your drop to the homepage spotlight rotation and grants priority visibility across community feeds.',
     },
     {
-      q: "HOW DO I DEPLOY A VIRTUAL DROP?",
-      a: "Click 'Upload Drop' in the top header or studio hero button, enter your track details and genre (AI Movies require paid tiers), and publish directly to the live platform stream."
+      q: 'WHAT IS INCLUDED IN THE $75 PRO PASS?',
+      a: 'The $75/mo Pro Pass grants unlimited AI movie hosting, priority rendering infrastructure, high-speed streaming bandwidth, and automatic entry into all championship tournament brackets.',
     },
     {
-      q: "HOW DOES THE LEADERBOARD & BATTLE ARENA WORK?",
-      a: "Creators enter head-to-head AI battles and accumulate upvotes from community voting rounds. The next major tournament bracket and voting window opens on January 1, 2027."
+      q: 'WHAT SEPARATES THE $75 PRO PASS FROM THE $15 QUICK BOOST & $25 FEATURED SPOTLIGHT?',
+      a: 'The $15 Quick Boost and $25 Featured Spotlight are one-time per-drop boosts that give extra feed visibility or pin a track/film to the homepage rotation. In contrast, the $75/mo Pro Pass is a monthly subscription granting unlimited AI movie hosting, priority rendering infrastructure, high-speed streaming bandwidth, and automatic entry into all championship tournament brackets.',
     },
     {
-      q: "HOW DO I SAVE MY CREATOR PROFILE?",
-      a: "In your Creator Dashboard, fill out your Virtual Artist Moniker and Home Region in the Creator Profile box, then click 'Save Identity' to securely persist your changes to the Supabase database."
-    }
+      q: 'WHY ARE AI MOVIES RESTRICTED TO PAID TIERS ($15 / $25 / $75)?',
+      a: 'Long-form AI cinematic movies require dedicated rendering infrastructure, high-speed streaming bandwidth, and priority homepage spotlight pinning. Therefore, the Standard ($0) free tier is reserved for audio tracks, shorts, and community ballots, while AI Movies and boosts utilize our $15 Quick Boost, $25 Featured Spotlight, or $75/mo Pro Pass tiers.',
+    },
+    {
+      q: 'HOW DO I DEPLOY A VIRTUAL DROP?',
+      a: "Click 'Upload Drop' in the top header or studio hero button, enter your track details and genre (AI Movies require paid tiers), and publish directly to the live platform stream.",
+    },
+    {
+      q: 'HOW DOES THE LEADERBOARD & BATTLE ARENA WORK?',
+      a: 'Creators enter head-to-head AI battles and accumulate upvotes from community voting rounds. The next major tournament bracket and voting window opens on January 1, 2027.',
+    },
+    {
+      q: 'HOW DO I SAVE MY CREATOR PROFILE?',
+      a: "In your Creator Dashboard, fill out your Virtual Artist Moniker and Home Region in the Creator Profile box, then click 'Save Identity' to securely persist your changes to the Supabase database.",
+    },
   ];
 
-  const filteredFaqs = faqs.filter(f => 
-    f.q.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    f.a.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredFaqs = faqs.filter(
+    (f) =>
+      f.q.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      f.a.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleTicketSubmit = (e: React.FormEvent) => {
@@ -110,30 +139,45 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
     setTicketSubmitted(true);
   };
 
+  const openParentalTicket = () => {
+    setTicketCategory('Parental & Teen Controls / PIN');
+    setTicketSubmitted(false);
+    setActiveTab('ticket');
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in">
       <div className="relative w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 max-h-[90vh] flex flex-col">
-        <button 
-          onClick={() => { onClose(); setTicketSubmitted(false); }} 
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            setTicketSubmitted(false);
+          }}
           className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer z-10"
+          aria-label="Close help desk"
         >
           <X className="w-4 h-4" />
         </button>
 
-        {/* Header & Tabs */}
         <div className="space-y-4 border-b border-slate-800 pb-4 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-black uppercase text-white tracking-wider">Project-Apex Help Desk & Pricing Guide</h3>
-              <p className="text-[11px] text-slate-400">Explore platform rules, pricing tiers, or open a support ticket.</p>
+              <h3 className="text-base font-black uppercase text-white tracking-wider">
+                Project-Apex Help Desk & Pricing Guide
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Explore platform rules, parental & teen controls, pricing tiers, or open a support ticket.
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
             <button
+              type="button"
               onClick={() => setActiveTab('faq')}
               className={`flex-1 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
                 activeTab === 'faq'
@@ -144,6 +188,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
               <HelpCircle className="w-3.5 h-3.5" /> Pricing & FAQs
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('ticket')}
               className={`flex-1 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
                 activeTab === 'ticket'
@@ -156,43 +201,100 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           </div>
         </div>
 
-        {/* Scrollable Body */}
         <div className="overflow-y-auto pr-1 space-y-4 flex-1">
           {activeTab === 'faq' ? (
             <div className="space-y-4">
-              {/* Search Bar for FAQs */}
+              {/* Parental & Teen Controls Quick-Guide */}
+              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-emerald-300">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span className="text-xs font-black uppercase tracking-wider">
+                      Parental & Teen Controls Quick-Guide
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openParentalTicket}
+                    className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-emerald-300 hover:text-white underline cursor-pointer"
+                  >
+                    <Lock className="w-3 h-3" /> Need a Parent PIN Reset?
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-emerald-400">
+                      Under 13 (COPPA Safe)
+                    </div>
+                    <p className="text-[10px] text-slate-300 leading-relaxed">
+                      General (All Ages) content only, with uploads and paid purchases locked.
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-amber-400">
+                      Teen (13–17)
+                    </div>
+                    <p className="text-[10px] text-slate-300 leading-relaxed">
+                      Up to Teen (T) / PG-13 ceiling with paid tier boosts ($15–$75) locked by guardian.
+                    </p>
+                  </div>
+                  <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-rose-400">
+                      18+ & 4-Digit PIN
+                    </div>
+                    <p className="text-[10px] text-slate-300 leading-relaxed">
+                      Full catalog access; all dashboard safety & spend locks protected by a 4-digit Parent PIN.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
                 <input
                   type="text"
-                  placeholder="Search questions or pricing rules..."
+                  placeholder="Search questions, parental controls, or pricing rules..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
                 />
               </div>
 
-              {/* Pricing Tiers Quick Overview Banner */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center space-y-1">
                   <span className="text-[10px] font-black uppercase text-slate-400">Standard Tier</span>
-                  <div className="text-lg font-black text-white">$0 <span className="text-[10px] text-slate-500">Free</span></div>
+                  <div className="text-lg font-black text-white">
+                    $0 <span className="text-[10px] text-slate-500">Free</span>
+                  </div>
                   <p className="text-[10px] text-slate-400">Audio tracks, shorts & community ballots.</p>
                 </div>
+                <div className="bg-slate-950 border border-emerald-500/40 rounded-2xl p-4 text-center space-y-1">
+                  <span className="text-[10px] font-black uppercase text-emerald-400">Quick Boost</span>
+                  <div className="text-lg font-black text-white">
+                    $15 <span className="text-[10px] text-slate-500">/ drop</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400">Instant feed nudge & chart visibility.</p>
+                </div>
                 <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-4 text-center space-y-1 relative overflow-hidden">
-                  <div className="absolute top-0 right-0 bg-amber-500 text-slate-950 text-[8px] font-black px-2 py-0.5 rounded-bl-lg uppercase">Popular</div>
+                  <div className="absolute top-0 right-0 bg-amber-500 text-slate-950 text-[8px] font-black px-2 py-0.5 rounded-bl-lg uppercase">
+                    Popular
+                  </div>
                   <span className="text-[10px] font-black uppercase text-amber-400">Featured Spotlight</span>
-                  <div className="text-lg font-black text-white">$25 <span className="text-[10px] text-slate-500">/ drop</span></div>
+                  <div className="text-lg font-black text-white">
+                    $25 <span className="text-[10px] text-slate-500">/ drop</span>
+                  </div>
                   <p className="text-[10px] text-slate-400">Instant homepage pinning & priority feed.</p>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center space-y-1">
                   <span className="text-[10px] font-black uppercase text-purple-400">Pro Pass</span>
-                  <div className="text-lg font-black text-white">$75 <span className="text-[10px] text-slate-500">/ mo</span></div>
+                  <div className="text-lg font-black text-white">
+                    $75 <span className="text-[10px] text-slate-500">/ mo</span>
+                  </div>
                   <p className="text-[10px] text-slate-400">Unlimited AI movie hosting & tournament entry.</p>
                 </div>
               </div>
 
-              {/* Accordions */}
               <div className="space-y-3 pt-1">
                 {filteredFaqs.length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-6">No matching questions found.</p>
@@ -200,13 +302,21 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                   filteredFaqs.map((faq, index) => {
                     const isOpen = openFaq === index;
                     return (
-                      <div key={index} className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+                      <div
+                        key={index}
+                        className="bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-sm"
+                      >
                         <button
+                          type="button"
                           onClick={() => setOpenFaq(isOpen ? null : index)}
                           className="w-full flex items-center justify-between p-4 text-left font-black text-xs text-white uppercase tracking-wide hover:text-amber-400 transition-colors cursor-pointer"
                         >
                           <span>{faq.q}</span>
-                          {isOpen ? <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" /> : <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />}
+                          {isOpen ? (
+                            <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
                         </button>
                         {isOpen && (
                           <div className="px-4 pb-4 text-xs text-slate-400 leading-relaxed border-t border-slate-800 pt-3">
@@ -224,12 +334,19 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
               {ticketSubmitted ? (
                 <div className="bg-slate-950 border border-emerald-500/30 rounded-2xl p-8 text-center space-y-4">
                   <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
-                  <h4 className="text-sm font-black text-white uppercase tracking-wider">Ticket Dispatched Successfully!</h4>
+                  <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                    Ticket Dispatched Successfully!
+                  </h4>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                    We've received your inquiry, <strong className="text-white">{ticketName}</strong>. Our support team will review and reply to <strong className="text-amber-400">{ticketEmail}</strong> shortly.
+                    We have received your inquiry, <strong className="text-white">{ticketName}</strong>. Our support
+                    team will review and reply to <strong className="text-amber-400">{ticketEmail}</strong> shortly.
                   </p>
                   <button
-                    onClick={() => { setTicketSubmitted(false); onClose(); }}
+                    type="button"
+                    onClick={() => {
+                      setTicketSubmitted(false);
+                      onClose();
+                    }}
                     className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-5 py-2.5 rounded-xl text-xs uppercase cursor-pointer transition-all"
                   >
                     Close Window
@@ -243,7 +360,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                       <input
                         type="text"
                         required
-                        placeholder="Jax Cypher"
+                        placeholder="King Ducko"
                         value={ticketName}
                         onChange={(e) => setTicketName(e.target.value)}
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -269,8 +386,11 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                       onChange={(e) => setTicketCategory(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer"
                     >
-                      <option value="Billing & Stripe Tiers ($25 / $75)" className="bg-slate-900 text-white py-2">
-                        Billing & Stripe Tiers ($25 / $75)
+                      <option value="Parental & Teen Controls / PIN" className="bg-slate-900 text-white py-2">
+                        Parental & Teen Controls / PIN
+                      </option>
+                      <option value="Billing & Stripe Tiers ($15 / $25 / $75)" className="bg-slate-900 text-white py-2">
+                        Billing & Stripe Tiers ($15 / $25 / $75)
                       </option>
                       <option value="AI Movie Submission Rules" className="bg-slate-900 text-white py-2">
                         AI Movie Submission Rules
@@ -289,7 +409,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                     <textarea
                       rows={4}
                       required
-                      placeholder="Describe your issue or billing question in detail..."
+                      placeholder="Describe your issue, parental safety request, or billing question in detail..."
                       value={ticketMessage}
                       onChange={(e) => setTicketMessage(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 resize-none"
@@ -312,47 +432,388 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
   );
 }
 
-// Media Preview Modal for playing drops
 function MediaPreviewModal({ drop, onClose }: { drop: Drop | null; onClose: () => void }) {
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const mediaRef = useRef<HTMLAudioElement | HTMLVideoElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [mediaError, setMediaError] = useState(false);
+
+  const isImageUrl = Boolean(drop?.video_url?.match(/\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i));
+  const hasMedia = Boolean(drop?.video_url && !isImageUrl);
+  const streamSrc = drop && hasMedia ? `/api/stream/${encodeURIComponent(drop.id)}` : '';
+  const isAudioFile = Boolean(drop?.video_url?.match(/\.(mp3|wav|m4a|aac|ogg)(\?.*)?$/i));
+
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setMediaError(false);
+
+    const el = mediaRef.current;
+    if (!el || !streamSrc) return;
+
+    void el
+      .play()
+      .then(() => setIsPlaying(true))
+      .catch(() => setIsPlaying(false));
+
+    return () => {
+      el.pause();
+    };
+  }, [drop?.id, streamSrc]);
+
+  useEffect(() => {
+    const syncFullscreenState = () => {
+      const container = playerContainerRef.current;
+      const videoEl = mediaRef.current;
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const activeFsEl = document.fullscreenElement || doc.webkitFullscreenElement || null;
+
+      setIsFullscreen(
+        Boolean(activeFsEl && (activeFsEl === container || activeFsEl === videoEl))
+      );
+    };
+
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenState);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreenState);
+    };
+  }, []);
+
   if (!drop) return null;
 
-  const isAudioFile = drop.video_url?.match(/\.(mp3|wav|m4a|aac)$/i);
+  const creatorHref = drop.userId
+    ? `/creator?id=${encodeURIComponent(drop.userId)}`
+    : `/creator?name=${encodeURIComponent(drop.artist)}`;
+
+  const blockAction = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const exitActiveFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      await document.exitFullscreen();
+    } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+      await doc.webkitExitFullscreen();
+    }
+  };
+
+  const handleClose = () => {
+    mediaRef.current?.pause();
+    void exitActiveFullscreen().catch(() => {});
+    setIsFullscreen(false);
+    onClose();
+  };
+
+  const togglePlay = () => {
+    const el = mediaRef.current;
+    if (!el || mediaError) return;
+    if (el.paused) {
+      void el.play().catch(() => setMediaError(true));
+      setIsPlaying(true);
+    } else {
+      el.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const el = mediaRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    setIsMuted(el.muted);
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextTime = Number(e.target.value);
+    const el = mediaRef.current;
+    if (el) {
+      el.currentTime = nextTime;
+    }
+    setCurrentTime(nextTime);
+  };
+
+  const toggleFullscreen = async () => {
+    const container = playerContainerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const videoEl =
+      mediaRef.current instanceof HTMLVideoElement
+        ? (mediaRef.current as HTMLVideoElement & {
+            webkitRequestFullscreen?: () => Promise<void> | void;
+            webkitEnterFullscreen?: () => void;
+          })
+        : null;
+
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+    };
+
+    try {
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        await exitActiveFullscreen();
+        return;
+      }
+
+      if (container && typeof container.requestFullscreen === 'function') {
+        await container.requestFullscreen();
+        return;
+      }
+
+      if (container && typeof container.webkitRequestFullscreen === 'function') {
+        await container.webkitRequestFullscreen();
+        return;
+      }
+
+      if (videoEl && typeof videoEl.requestFullscreen === 'function') {
+        await videoEl.requestFullscreen();
+        return;
+      }
+
+      if (videoEl && typeof videoEl.webkitEnterFullscreen === 'function') {
+        videoEl.webkitEnterFullscreen();
+        return;
+      }
+
+      setIsFullscreen((prev) => !prev);
+    } catch {
+      setIsFullscreen((prev) => !prev);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4">
-        <button 
-          onClick={onClose} 
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer z-10"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        <div className="flex items-center gap-3 border-b border-slate-800 pb-3">
-          <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-            <Play className="w-4 h-4 fill-amber-400" />
+      <div
+        onContextMenu={blockAction}
+        onDragStart={blockAction}
+        className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-4 select-none"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+              <Play className="w-4 h-4 fill-amber-400" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-white uppercase truncate">{drop.title}</h3>
+              <p className="text-[11px] text-slate-400 truncate">
+                By{' '}
+                <Link href={creatorHref} onClick={handleClose} className="text-amber-400 hover:underline font-bold">
+                  {drop.artist}
+                </Link>{' '}
+                • <span className="text-amber-400">{drop.genre}</span>
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-black text-white uppercase">{drop.title}</h3>
-            <p className="text-[11px] text-slate-400">By {drop.artist} <span className="text-amber-400">{drop.genre}</span></p>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="h-8 px-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-amber-400 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
+              title={isFullscreen ? 'Exit Fullscreen' : 'Full Screen'}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Full Screen'}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize className="w-3.5 h-3.5" />
+                  <span>Exit</span>
+                </>
+              ) : (
+                <>
+                  <Maximize className="w-3.5 h-3.5" />
+                  <span>Full Screen</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClose}
+              className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              aria-label="Close stream player"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        <div className="w-full h-64 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center overflow-hidden relative">
-          {isAudioFile ? (
-            <div className="w-full space-y-4 text-center p-4">
-              <div className="w-16 h-16 mx-auto rounded-full bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center shadow-lg shadow-amber-500/30">
-                <Flame className="w-8 h-8 text-amber-400 animate-bounce" />
-              </div>
-              <h3 className="text-sm font-black text-white uppercase">{drop.title}</h3>
-              <audio controls autoPlay src={drop.video_url} className="w-full accent-amber-500" />
+        <div
+          ref={playerContainerRef}
+          className={
+            isFullscreen
+              ? 'w-full h-full bg-slate-950 flex flex-col items-center justify-between p-4 sm:p-8 overflow-hidden relative'
+              : 'w-full h-64 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center justify-between p-4 overflow-hidden relative'
+          }
+        >
+          <div className="w-full flex items-center justify-between z-20">
+            <span className="bg-slate-900/90 border border-amber-500/30 px-2.5 py-0.5 rounded text-[9px] font-mono text-amber-400">
+              PROTECTED STREAM
+            </span>
+
+            {isFullscreen && (
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="bg-slate-900/95 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-amber-400 px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Minimize className="w-3.5 h-3.5" />
+                <span>Exit Fullscreen</span>
+              </button>
+            )}
+          </div>
+
+          {hasMedia && mediaError ? (
+            <div className="my-auto text-center space-y-2 z-10">
+              <p className="text-xs font-bold text-rose-400">Stream unavailable or format not supported.</p>
+              {drop.artworkUrl && (
+                <img
+                  src={drop.artworkUrl}
+                  alt={drop.title}
+                  draggable={false}
+                  className={
+                    isFullscreen
+                      ? 'max-h-[65vh] mx-auto rounded-lg object-contain pointer-events-none'
+                      : 'max-h-36 mx-auto rounded-lg object-contain pointer-events-none'
+                  }
+                />
+              )}
             </div>
-          ) : drop.video_url ? (
-            <video src={drop.video_url} controls autoPlay className="w-full h-full object-cover" />
+          ) : hasMedia && isAudioFile ? (
+            <>
+              <audio
+                ref={(node) => {
+                  mediaRef.current = node;
+                }}
+                src={streamSrc}
+                preload="metadata"
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+                onEnded={() => setIsPlaying(false)}
+                onError={() => {
+                  setIsPlaying(false);
+                  setMediaError(true);
+                }}
+                className="hidden"
+              />
+              <div className="space-y-3 text-center my-auto z-10 flex flex-col items-center">
+                {drop.artworkUrl ? (
+                  <img
+                    src={drop.artworkUrl}
+                    alt={drop.title}
+                    draggable={false}
+                    className={`rounded-2xl object-cover border-2 border-amber-400/70 shadow-xl shadow-amber-500/20 pointer-events-none transition-transform ${
+                      isFullscreen ? 'w-56 h-56 sm:w-72 sm:h-72' : 'w-24 h-24'
+                    } ${isPlaying ? 'scale-105' : ''}`}
+                  />
+                ) : (
+                  <div className="w-14 h-14 mx-auto rounded-full bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center shadow-lg shadow-amber-500/30">
+                    <Flame className={`w-7 h-7 text-amber-400 ${isPlaying ? 'animate-bounce' : ''}`} />
+                  </div>
+                )}
+                <h4 className="text-xs font-black text-white uppercase">{drop.title}</h4>
+              </div>
+            </>
+          ) : hasMedia ? (
+            <video
+              ref={(node) => {
+                mediaRef.current = node;
+              }}
+              src={streamSrc}
+              preload="metadata"
+              playsInline
+              disablePictureInPicture
+              disableRemotePlayback
+              onClick={togglePlay}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+              onEnded={() => setIsPlaying(false)}
+              onError={() => {
+                setIsPlaying(false);
+                setMediaError(true);
+              }}
+              className="w-full flex-1 min-h-0 object-contain cursor-pointer my-1"
+            />
           ) : drop.artworkUrl ? (
-            <img src={drop.artworkUrl} alt={drop.title} className="w-full h-full object-contain" />
+            <img
+              src={drop.artworkUrl}
+              alt={drop.title}
+              draggable={false}
+              className="w-full flex-1 min-h-0 object-contain my-auto pointer-events-none"
+            />
           ) : (
-            <Disc className="w-16 h-16 text-amber-400/40 animate-spin-slow" />
+            <Disc className="w-16 h-16 text-amber-400/40 animate-spin-slow my-auto" />
+          )}
+
+          {hasMedia && !mediaError && (
+            <div className="w-full max-w-4xl bg-slate-900/95 border border-slate-800 rounded-xl px-3 py-2 flex items-center gap-3 z-20">
+              <button
+                type="button"
+                onClick={togglePlay}
+                className="w-7 h-7 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? (
+                  <Pause className="w-3.5 h-3.5 fill-slate-950" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-slate-950 ml-0.5" />
+                )}
+              </button>
+
+              <span className="text-[10px] font-mono text-slate-300 shrink-0">{formatTime(currentTime)}</span>
+
+              <input
+                type="range"
+                min={0}
+                max={duration || 0}
+                step={0.1}
+                value={Math.min(currentTime, duration || 0)}
+                onChange={handleSeek}
+                className="flex-1 accent-amber-500 cursor-pointer h-1.5"
+                aria-label="Seek stream"
+              />
+
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">{formatTime(duration)}</span>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="p-1 text-slate-300 hover:text-amber-400 transition-colors cursor-pointer shrink-0"
+                aria-label={isMuted ? 'Unmute' : 'Mute'}
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="p-1 text-slate-300 hover:text-amber-400 transition-colors cursor-pointer shrink-0"
+                title={isFullscreen ? 'Exit Fullscreen' : 'View Fullscreen'}
+                aria-label={isFullscreen ? 'Exit Fullscreen' : 'View Fullscreen'}
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -362,6 +823,7 @@ function MediaPreviewModal({ drop, onClose }: { drop: Drop | null; onClose: () =
 
 type Drop = {
   id: string;
+  userId?: string;
   title: string;
   artist: string;
   genre: string;
@@ -373,6 +835,7 @@ type Drop = {
   video_url?: string;
   description?: string;
   imageBg: string;
+  tier?: string;
 };
 
 const INITIAL_DROPS: Drop[] = [];
@@ -380,6 +843,7 @@ const INITIAL_DROPS: Drop[] = [];
 export default function HomePage() {
   const router = useRouter();
   const { user, signOut } = useAuth();
+  const radio = useRadio();
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [playingDrop, setPlayingDrop] = useState<Drop | null>(null);
@@ -387,6 +851,11 @@ export default function HomePage() {
   const [selectedGenre, setSelectedGenre] = useState<string>('All');
   const [drops, setDrops] = useState<Drop[]>(INITIAL_DROPS);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const openDropPreview = (drop: Drop) => {
+    radio.pause();
+    setPlayingDrop(drop);
+  };
 
   const scrollGenres = (direction: 'left' | 'right') => {
     const container = document.getElementById('genres-scroll-container');
@@ -413,28 +882,34 @@ export default function HomePage() {
       }
 
       if (active && data) {
-        setDrops(data.map((film, index) => ({
-          id: String(film.id),
-          title: film.title || 'Untitled Drop',
-          artist: film.artist_name || film.creator_name || 'Apex Creator',
-          genre: film.genre || 'Cyber Rap',
-          region: 'Virtual Realm',
-          plays: '—',
-          likes: String(film.upvotes || 0),
-          badge: film.is_featured ? 'Featured' : 'New Drop',
-          artworkUrl: film.artwork_url || '',
-          video_url: film.video_url || film.artwork_url || '',
-          description: film.description || '',
-          imageBg: index % 2 === 0 ? 'from-amber-500/20 to-orange-600/30' : 'from-purple-500/20 to-indigo-600/30',
-        })));
+        setDrops(
+          data.map((film, index) => ({
+            id: String(film.id),
+            userId: film.user_id ? String(film.user_id) : undefined,
+            title: film.title || 'Untitled Drop',
+            artist: film.artist_name || film.creator_name || 'Apex Creator',
+            genre: film.genre || 'Cyber Rap',
+            region: 'Virtual Realm',
+            plays: '—',
+            likes: String(film.upvotes || 0),
+            badge: film.tier === 'boost' ? 'Boosted ($15)' : film.is_featured ? 'Featured' : 'New Drop',
+            artworkUrl: film.artwork_url || '',
+            video_url: film.video_url || '',
+            description: film.description || '',
+            tier: film.tier,
+            imageBg:
+              index % 2 === 0 ? 'from-amber-500/20 to-orange-600/30' : 'from-purple-500/20 to-indigo-600/30',
+          }))
+        );
       }
     };
 
-    const refreshAfterSubmit = () => { void loadFilms(); };
+    const refreshAfterSubmit = () => {
+      void loadFilms();
+    };
     void loadFilms();
     window.addEventListener('apex-film-added', refreshAfterSubmit);
 
-    // Realtime Supabase Subscription for Global Vote Sync
     const channel = supabase
       .channel('public:films:homepage')
       .on(
@@ -443,7 +918,9 @@ export default function HomePage() {
         (payload) => {
           if (payload.eventType === 'UPDATE') {
             setDrops((prev) =>
-              prev.map((d) => (String(d.id) === String(payload.new.id) ? { ...d, likes: String(payload.new.upvotes || 0) } : d))
+              prev.map((d) =>
+                String(d.id) === String(payload.new.id) ? { ...d, likes: String(payload.new.upvotes || 0) } : d
+              )
             );
           } else if (payload.eventType === 'INSERT') {
             void loadFilms();
@@ -477,7 +954,6 @@ export default function HomePage() {
     }
   };
 
-  // Direct interactive synchronized vote handler for drop cards
   const handleVoteClick = async (e: React.MouseEvent, filmId: string) => {
     e.stopPropagation();
 
@@ -494,26 +970,28 @@ export default function HomePage() {
 
     if (res.success && res.newUpvotes !== undefined) {
       setDrops((prevDrops) =>
-        prevDrops.map((drop) =>
-          drop.id === filmId ? { ...drop, likes: String(res.newUpvotes!) } : drop
-        )
+        prevDrops.map((drop) => (drop.id === filmId ? { ...drop, likes: String(res.newUpvotes!) } : drop))
       );
     } else {
       alert(res.message || 'Already voted or error voting.');
     }
   };
 
-  const filteredDrops = drops.filter(drop => {
+  const blockAction = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const filteredDrops = drops.filter((drop) => {
     const matchesGenre = selectedGenre === 'All' || drop.genre.toLowerCase() === selectedGenre.toLowerCase();
-    const matchesSearch = drop.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          drop.artist.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch =
+      drop.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      drop.artist.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesGenre && matchesSearch;
   });
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-amber-500 selection:text-slate-950 pt-14 overflow-x-hidden">
-      
-      {/* Header / Navbar */}
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-amber-500 selection:text-slate-950 pt-24 sm:pt-28 overflow-x-hidden">
       <header className="fixed top-0 left-0 right-0 z-50 bg-slate-950/90 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2 group">
@@ -538,13 +1016,15 @@ export default function HomePage() {
             <Link href="/awards" className="hover:text-amber-400 transition-colors flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Awards
             </Link>
-            <button 
+            <button
+              type="button"
               onClick={() => handleProtectedAction('/dashboard')}
               className="hover:text-amber-400 transition-colors flex items-center gap-1.5 uppercase cursor-pointer bg-transparent border-none text-[11px] font-bold text-slate-300 p-0"
             >
               <LayoutDashboard className="w-3.5 h-3.5 text-amber-400" /> Dashboard
             </button>
-            <button 
+            <button
+              type="button"
               onClick={() => handleProtectedAction('/creator')}
               className="bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
             >
@@ -554,6 +1034,7 @@ export default function HomePage() {
 
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={handleAuthAction}
               className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black px-3.5 py-1.5 rounded-lg text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 transition-all cursor-pointer"
             >
@@ -563,7 +1044,6 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Weather / Stock Market Style Continuous Ticker */}
       <div className="bg-slate-900/95 border-b border-amber-500/40 overflow-hidden py-3 px-4 sm:px-8 relative w-screen left-1/2 -translate-x-1/2 shadow-lg shadow-amber-500/5 flex items-center">
         <style jsx>{`
           @keyframes ticker {
@@ -609,6 +1089,7 @@ export default function HomePage() {
             )}
 
             <button
+              type="button"
               onClick={() => handleProtectedAction('/creator')}
               className="bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black px-3 py-1.5 rounded-md uppercase tracking-wider shrink-0 transition-all cursor-pointer shadow-md shadow-amber-500/20 ml-2"
             >
@@ -618,25 +1099,29 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Hero Section */}
       <section className="relative overflow-hidden border-b border-slate-800/80 bg-slate-950 py-12 sm:py-16 text-center">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-amber-500/10 via-transparent to-transparent pointer-events-none" />
-        
+
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 relative z-10">
           <div className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/30 px-4 py-1.5 rounded-full text-[10px] font-black text-amber-400 uppercase tracking-widest shadow-lg shadow-amber-500/5">
             <Sparkles className="w-3.5 h-3.5" /> THE NEXT-GEN VIRTUAL ARTIST PLATFORM
           </div>
-          
+
           <h1 className="text-4xl sm:text-6xl font-black text-white uppercase tracking-tight max-w-4xl mx-auto leading-tight">
-            Deploy & Rank Your <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-orange-500">Virtual Drops</span>
+            Deploy & Rank Your{' '}
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-orange-500">
+              Virtual Drops
+            </span>
           </h1>
-          
+
           <p className="text-slate-400 max-w-2xl mx-auto text-xs sm:text-sm font-medium leading-relaxed">
-            Participate in live battle arenas, compete on global leaderboards, and publish your AI-generated tracks to worldwide audiences.
+            Participate in live battle arenas, compete on global leaderboards, and publish your AI-generated tracks to
+            worldwide audiences.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
+              type="button"
               onClick={() => router.push('/leaderboard')}
               className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black px-6 py-3 rounded-xl text-xs uppercase tracking-wider shadow-xl shadow-amber-500/20 transition-all cursor-pointer"
             >
@@ -644,6 +1129,7 @@ export default function HomePage() {
             </button>
 
             <button
+              type="button"
               onClick={() => handleProtectedAction('/creator')}
               className="bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-800 font-bold px-6 py-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer"
             >
@@ -653,12 +1139,10 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Apex Live Station Integration */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <LiveStation />
       </section>
 
-      {/* Genres & Categories Navigation */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
@@ -682,6 +1166,7 @@ export default function HomePage() {
 
         <div className="relative flex items-center group/scroll">
           <button
+            type="button"
             onClick={() => scrollGenres('left')}
             className="absolute -left-2 z-10 p-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-slate-300 hover:text-amber-400 hover:border-amber-500 shadow-xl transition-all cursor-pointer backdrop-blur-md"
             aria-label="Scroll left"
@@ -697,6 +1182,7 @@ export default function HomePage() {
               const active = selectedGenre === g;
               return (
                 <button
+                  type="button"
                   key={g}
                   onClick={() => setSelectedGenre(g)}
                   className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer shrink-0 ${
@@ -713,6 +1199,7 @@ export default function HomePage() {
           </div>
 
           <button
+            type="button"
             onClick={() => scrollGenres('right')}
             className="absolute -right-2 z-10 p-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-slate-300 hover:text-amber-400 hover:border-amber-500 shadow-xl transition-all cursor-pointer backdrop-blur-md"
             aria-label="Scroll right"
@@ -722,21 +1209,19 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Virtual Drops Showcase Grid */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
             <Flame className="w-4 h-4 text-amber-400" /> Recent Virtual Drops
           </h2>
-          <span className="text-[10px] text-slate-500 font-mono uppercase">
-            Showing {filteredDrops.length} drops
-          </span>
+          <span className="text-[10px] text-slate-500 font-mono uppercase">Showing {filteredDrops.length} drops</span>
         </div>
 
         {filteredDrops.length === 0 ? (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-12 text-center space-y-4">
             <p className="text-xs text-slate-400">No active drops found in this category.</p>
             <button
+              type="button"
               onClick={() => handleProtectedAction('/creator')}
               className="bg-amber-500 text-slate-950 font-black px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider cursor-pointer"
             >
@@ -745,71 +1230,91 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {filteredDrops.map((drop) => (
-              <div
-                key={drop.id}
-                className="group bg-slate-900 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-4 transition-all hover:-translate-y-1 shadow-xl relative overflow-hidden flex flex-col justify-between space-y-3"
-              >
-                <div className="w-full h-52 rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden group-hover:scale-[1.02] transition-transform">
-                  {drop.artworkUrl ? (
-                    <img 
-                      src={drop.artworkUrl} 
-                      alt={drop.title} 
-                      className="w-full h-full object-contain bg-slate-950" 
-                    />
-                  ) : (
-                    <div className={`w-full h-full bg-gradient-to-br ${drop.imageBg} flex items-center justify-center`}>
-                      <Disc className="w-10 h-10 text-amber-400/40 animate-spin-slow" />
-                    </div>
-                  )}
-                  <button 
-                    onClick={() => setPlayingDrop(drop)}
-                    className="absolute inset-0 m-auto w-10 h-10 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg shadow-amber-500/30 cursor-pointer z-20"
-                    title="Play Audio Stream"
-                  >
-                    <Play className="w-4 h-4 fill-slate-950 ml-0.5" />
-                  </button>
-                  <span className="absolute top-2.5 left-2.5 bg-slate-950/80 border border-slate-800 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider z-10">
-                    {drop.badge}
-                  </span>
-                </div>
+            {filteredDrops.map((drop) => {
+              const creatorHref = drop.userId
+                ? `/creator?id=${encodeURIComponent(drop.userId)}`
+                : `/creator?name=${encodeURIComponent(drop.artist)}`;
 
-                <div className="space-y-1">
-                  <span className="text-[9px] font-bold text-amber-400 uppercase tracking-widest">{drop.genre}</span>
-                  <h3 className="text-sm font-black text-white group-hover:text-amber-400 transition-colors line-clamp-1">{drop.title}</h3>
-                  <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                    <span className="font-semibold text-slate-200">{drop.artist}</span>
-                    <span className="text-slate-600">•</span>
-                    <span className="text-slate-500">{drop.region}</span>
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400">
-                  <div className="flex items-center gap-3">
+              return (
+                <div
+                  key={drop.id}
+                  onContextMenu={blockAction}
+                  onDragStart={blockAction}
+                  className="group bg-slate-900 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-4 transition-all hover:-translate-y-1 shadow-xl relative overflow-hidden flex flex-col justify-between space-y-3 select-none"
+                >
+                  <div className="w-full h-52 rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden group-hover:scale-[1.02] transition-transform">
+                    {drop.artworkUrl ? (
+                      <img
+                        src={drop.artworkUrl}
+                        alt={drop.title}
+                        draggable={false}
+                        className="w-full h-full object-contain bg-slate-950 pointer-events-none"
+                      />
+                    ) : (
+                      <div
+                        className={`w-full h-full bg-gradient-to-br ${drop.imageBg} flex items-center justify-center`}
+                      >
+                        <Disc className="w-10 h-10 text-amber-400/40 animate-spin-slow" />
+                      </div>
+                    )}
                     <button
                       type="button"
-                      onClick={(e) => handleVoteClick(e, drop.id)}
-                      className="flex items-center gap-1.5 font-mono text-xs font-black text-amber-400 hover:text-amber-300 hover:scale-105 transition-all cursor-pointer bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1 rounded-xl border border-amber-500/30 shadow-sm"
-                      title="Click to Upvote Drop"
+                      onClick={() => openDropPreview(drop)}
+                      className="absolute inset-0 m-auto w-10 h-10 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg shadow-amber-500/30 cursor-pointer z-20"
+                      title="Play Stream"
+                      aria-label={`Play ${drop.title}`}
                     >
-                      <ThumbsUp className="w-3.5 h-3.5 fill-amber-400" /> {drop.likes} Upvotes
+                      <Play className="w-4 h-4 fill-slate-950 ml-0.5" />
                     </button>
+                    <span className="absolute top-2.5 left-2.5 bg-slate-950/80 border border-slate-800 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider z-10">
+                      {drop.badge}
+                    </span>
                   </div>
 
-                  <button 
-                    onClick={() => handleProtectedAction(`/battles?filmId=${drop.id}`)}
-                    className="text-amber-400 hover:text-amber-300 font-bold uppercase text-[9px] flex items-center gap-0.5 cursor-pointer"
-                  >
-                    Battle <ChevronRight className="w-3 h-3" />
-                  </button>
+                  <div className="space-y-1">
+                    <span className="text-[9px] font-bold text-amber-400 uppercase tracking-widest">{drop.genre}</span>
+                    <h3 className="text-sm font-black text-white group-hover:text-amber-400 transition-colors line-clamp-1">
+                      {drop.title}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                      <Link
+                        href={creatorHref}
+                        className="font-semibold text-amber-400 hover:text-amber-300 hover:underline transition-colors"
+                      >
+                        {drop.artist}
+                      </Link>
+                      <span className="text-slate-600">•</span>
+                      <span className="text-slate-500">{drop.region}</span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={(e) => handleVoteClick(e, drop.id)}
+                        className="flex items-center gap-1.5 font-mono text-xs font-black text-amber-400 hover:text-amber-300 hover:scale-105 transition-all cursor-pointer bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1 rounded-xl border border-amber-500/30 shadow-sm"
+                        title="Click to Upvote Drop"
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5 fill-amber-400" /> {drop.likes} Upvotes
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleProtectedAction(`/battles?filmId=${drop.id}`)}
+                      className="text-amber-400 hover:text-amber-300 font-bold uppercase text-[9px] flex items-center gap-0.5 cursor-pointer"
+                    >
+                      Battle <ChevronRight className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* Battle Arena Banner */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="bg-gradient-to-r from-amber-500/10 via-slate-900 to-orange-500/10 border border-slate-800 rounded-3xl p-6 sm:p-8 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="space-y-3 max-w-xl text-center md:text-left">
@@ -820,7 +1325,8 @@ export default function HomePage() {
               Test Your Virtual Track in Head-to-Head Battles
             </h2>
             <p className="text-xs text-slate-400 font-medium leading-relaxed">
-              Put your AI sound up against top creator drops in live community voting rounds. Gain points, climb leaderboard spots, and unlock trophies.
+              Put your AI sound up against top creator drops in live community voting rounds. Gain points, climb
+              leaderboard spots, and unlock trophies.
             </p>
             <div className="pt-1">
               <Link
@@ -845,7 +1351,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Footer */}
       <footer className="border-t border-slate-800/80 bg-slate-950 py-8 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-3">
           <div className="flex justify-center items-center gap-2">
@@ -856,15 +1361,20 @@ export default function HomePage() {
           </div>
           <div className="flex items-center justify-center gap-4 font-bold pt-1">
             <button
+              type="button"
               onClick={() => setIsSupportOpen(true)}
               className="text-amber-400 hover:text-amber-300 flex items-center gap-1.5 cursor-pointer transition-colors bg-transparent border-none text-xs"
             >
               <HelpCircle className="w-3.5 h-3.5" /> Help Desk & Pricing Guide
             </button>
             <span>•</span>
-            <Link href="/battles" className="hover:text-white transition-colors">Battle Arena</Link>
+            <Link href="/battles" className="hover:text-white transition-colors">
+              Battle Arena
+            </Link>
             <span>•</span>
-            <Link href="/leaderboard" className="hover:text-white transition-colors">Leaderboard</Link>
+            <Link href="/leaderboard" className="hover:text-white transition-colors">
+              Leaderboard
+            </Link>
           </div>
           <p>© {new Date().getFullYear()} Project-Apex AI Virtual Artist Ecosystem. All rights reserved.</p>
         </div>
