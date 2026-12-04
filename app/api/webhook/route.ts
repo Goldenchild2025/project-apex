@@ -4,7 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
 
-function resolveSubscriptionTier(subscription: Stripe.Subscription): 'featured' | 'pro' | 'free' {
+function resolveSubscriptionTier(
+  subscription: Stripe.Subscription
+): 'featured' | 'pro' | 'free' {
   const isSubscriber =
     subscription.status === 'active' || subscription.status === 'trialing';
   if (!isSubscriber) return 'free';
@@ -19,17 +21,29 @@ function resolveSubscriptionTier(subscription: Stripe.Subscription): 'featured' 
 }
 
 export async function POST(req: Request) {
-  const stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim();
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const envMap = {
+    STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY?.trim(),
+    STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET?.trim(),
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim(),
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+  };
 
-  if (!stripeSecretKey || !webhookSecret || !supabaseUrl || !supabaseServiceKey) {
+  const missingVars = Object.entries(envMap)
+    .filter(([, value]) => !value)
+    .map(([key]) => key);
+
+  if (missingVars.length > 0) {
+    console.error('Missing webhook environment variables:', missingVars);
     return NextResponse.json(
-      { error: 'Missing Stripe or Supabase webhook environment variables' },
+      { error: `Missing environment variables: ${missingVars.join(', ')}` },
       { status: 500 }
     );
   }
+
+  const stripeSecretKey = envMap.STRIPE_SECRET_KEY!;
+  const webhookSecret = envMap.STRIPE_WEBHOOK_SECRET!;
+  const supabaseUrl = envMap.NEXT_PUBLIC_SUPABASE_URL!;
+  const supabaseServiceKey = envMap.SUPABASE_SERVICE_ROLE_KEY!;
 
   const signature = req.headers.get('stripe-signature');
   if (!signature) {
@@ -58,18 +72,20 @@ export async function POST(req: Request) {
         const userId = session.metadata?.supabaseUserId?.trim();
         const tier = session.metadata?.tier === 'pro' ? 'pro' : 'featured';
         const customerId =
-          typeof session.customer === 'string' ? session.customer : session.customer?.id;
+          typeof session.customer === 'string'
+            ? session.customer
+            : session.customer?.id ?? null;
         const subscriptionId =
           typeof session.subscription === 'string'
             ? session.subscription
-            : session.subscription?.id;
+            : session.subscription?.id ?? null;
 
         if (userId) {
           const { error } = await supabaseAdmin
             .from('profiles')
             .update({
-              stripe_customer_id: customerId ?? null,
-              stripe_subscription_id: subscriptionId ?? null,
+              stripe_customer_id: customerId,
+              stripe_subscription_id: subscriptionId,
               subscription_status: 'active',
               subscription_tier: tier,
             })
@@ -140,6 +156,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ received: true });
   } catch (error: any) {
     console.error('Error handling webhook event:', error);
-    return NextResponse.json({ error: 'Webhook handler failed' }, { status: 500 });
+    return NextResponse.json(
+      { error: error?.message || 'Webhook handler failed' },
+      { status: 500 }
+    );
   }
 }

@@ -91,6 +91,7 @@ function BattlesContent() {
   // Voting state
   const [totalBattles, setTotalBattles] = useState(1240);
   const [votedMatchups, setVotedMatchups] = useState<Record<string, boolean>>({});
+  const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabaseConfigured) return;
@@ -267,51 +268,73 @@ function BattlesContent() {
     }
   };
 
-  const handleVote = async (targetId: string, currentVotes: number) => {
+  const handleVote = async (targetId: string, _currentVotes?: number) => {
     if (!user) {
       setIsAuthOpen(true);
       return;
     }
 
-    if (votedMatchups[String(targetId)]) {
-      alert('You have already voted for this drop!');
+    const normalizedId = String(targetId);
+    if (votedMatchups[normalizedId] || submittingVoteId === normalizedId) {
+      if (votedMatchups[normalizedId]) {
+        alert('You have already voted for this drop!');
+      }
       return;
     }
 
-    try {
-      const { error: voteError } = await supabase
-        .from('film_votes')
-        .insert({ user_id: user.id, film_id: targetId });
+    setSubmittingVoteId(normalizedId);
 
-      if (voteError) {
-        if (voteError.code === '23505') {
-          alert('You have already voted for this drop!');
-          setVotedMatchups((prev) => ({ ...prev, [String(targetId)]: true }));
-          return;
-        }
-        throw voteError;
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        setIsAuthOpen(true);
+        return;
       }
 
-      const newVotes = (currentVotes || 0) + 1;
-      setVotedMatchups((prev) => ({ ...prev, [String(targetId)]: true }));
+      const res = await fetch('/api/vote', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ filmId: normalizedId }),
+      });
+
+      const result = await res.json();
+
+      if (!res.ok) {
+        if (res.status === 409) {
+          setVotedMatchups((prev) => ({ ...prev, [normalizedId]: true }));
+        }
+        alert(result.error || 'You have already voted for this drop!');
+        return;
+      }
+
+      const nextVotes = Number(result.newUpvotes);
+      setVotedMatchups((prev) => ({ ...prev, [normalizedId]: true }));
       setTotalBattles((prev) => prev + 1);
 
       setDrops((prev) =>
-        prev.map((d) => (String(d.id) === String(targetId) ? { ...d, upvotes: newVotes } : d))
-      );
-      setSelectedFilm((prev) =>
-        prev && String(prev.id) === String(targetId) ? { ...prev, upvotes: newVotes } : prev
+        prev.map((d) =>
+          String(d.id) === normalizedId
+            ? { ...d, upvotes: Number.isFinite(nextVotes) ? nextVotes : (d.upvotes || 0) + 1 }
+            : d
+        )
       );
 
-      if (supabaseConfigured) {
-        await supabase
-          .from('films')
-          .update({ upvotes: newVotes })
-          .eq('id', targetId);
-      }
+      setSelectedFilm((prev) =>
+        prev && String(prev.id) === normalizedId
+          ? { ...prev, upvotes: Number.isFinite(nextVotes) ? nextVotes : (prev.upvotes || 0) + 1 }
+          : prev
+      );
     } catch (err: any) {
       console.error('Voting error:', err);
-      alert(err.message || 'Failed to register vote.');
+      alert(err?.message || 'Failed to register vote.');
+    } finally {
+      setSubmittingVoteId(null);
     }
   };
 
@@ -329,6 +352,9 @@ function BattlesContent() {
 
   const championVoted = Boolean(champion && votedMatchups[String(champion.id)]);
   const challengerVoted = Boolean(challenger && votedMatchups[String(challenger.id)]);
+
+  const championSubmitting = Boolean(champion && submittingVoteId === String(champion.id));
+  const challengerSubmitting = Boolean(challenger && submittingVoteId === String(challenger.id));
 
   const championFit = champion ? fitModes[String(champion.id)] || 'cover' : 'cover';
   const challengerFit = challenger ? fitModes[String(challenger.id)] || 'cover' : 'cover';
@@ -528,15 +554,23 @@ function BattlesContent() {
 
                 <button
                   type="button"
-                  onClick={() => handleVote(champion.id, champion.upvotes)}
-                  disabled={championVoted}
+                  onClick={() => void handleVote(champion.id, champion.upvotes)}
+                  disabled={championVoted || championSubmitting}
                   className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
                     championVoted
                       ? 'bg-emerald-500 text-slate-950 cursor-not-allowed'
+                      : championSubmitting
+                      ? 'bg-amber-500/60 text-slate-950 cursor-wait'
                       : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20'
                   }`}
                 >
-                  {championVoted ? '✓ Vote Recorded' : user ? 'Vote For Champion' : 'Sign In to Vote Champion'}
+                  {championVoted
+                    ? '✓ Vote Recorded'
+                    : championSubmitting
+                    ? 'Recording Vote...'
+                    : user
+                    ? 'Vote For Champion'
+                    : 'Sign In to Vote Champion'}
                 </button>
               </div>
 
@@ -630,15 +664,23 @@ function BattlesContent() {
 
                   <button
                     type="button"
-                    onClick={() => handleVote(challenger.id, challenger.upvotes)}
-                    disabled={challengerVoted}
+                    onClick={() => void handleVote(challenger.id, challenger.upvotes)}
+                    disabled={challengerVoted || challengerSubmitting}
                     className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
                       challengerVoted
                         ? 'bg-emerald-500 text-slate-950 cursor-not-allowed'
+                        : challengerSubmitting
+                        ? 'bg-cyan-500/60 text-slate-950 cursor-wait'
                         : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/20'
                     }`}
                   >
-                    {challengerVoted ? '✓ Vote Recorded' : user ? 'Vote This Challenger' : 'Sign In to Vote Challenger'}
+                    {challengerVoted
+                      ? '✓ Vote Recorded'
+                      : challengerSubmitting
+                      ? 'Recording Vote...'
+                      : user
+                      ? 'Vote This Challenger'
+                      : 'Sign In to Vote Challenger'}
                   </button>
                 </div>
               ) : (
@@ -766,7 +808,7 @@ function BattlesContent() {
           }}
           onClose={() => setSelectedFilm(null)}
           onUpvote={async (id) => {
-            await handleVote(id, selectedFilm.upvotes);
+            await handleVote(String(id), selectedFilm.upvotes);
           }}
         />
       )}

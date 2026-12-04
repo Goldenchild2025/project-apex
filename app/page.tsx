@@ -31,6 +31,7 @@ import {
   MessageSquare,
   ShieldCheck,
   Lock,
+  ExternalLink,
 } from 'lucide-react';
 import AuthModal from './AuthModal';
 import LiveStation from './components/LiveStation';
@@ -58,6 +59,12 @@ const PROJECT_APEX_GENRES = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+] as const;
+
+const SHARED_PARTNER_TOOLS = [
+  { id: 'suno', label: 'Try Suno AI' },
+  { id: 'flow', label: 'Google Flow' },
+  { id: 'higgsfield', label: 'Higgsfield' },
 ] as const;
 
 function formatTime(seconds: number): string {
@@ -816,6 +823,32 @@ function MediaPreviewModal({ drop, onClose }: { drop: Drop | null; onClose: () =
             </div>
           )}
         </div>
+
+        {/* Partner AI Tool Strip for Shared & Previewed Drops */}
+        <div className="bg-slate-950/90 border border-cyan-500/25 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <span className="text-[9px] font-mono uppercase tracking-widest text-cyan-400 font-bold block">
+              AI Studio Partner Tools
+            </span>
+            <p className="text-[11px] text-slate-300">
+              Make drops like <span className="text-amber-400 font-bold">{drop.artist}</span>:
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {SHARED_PARTNER_TOOLS.map((tool) => (
+              <a
+                key={tool.id}
+                href={`/out?tool=${encodeURIComponent(tool.id)}&label=${encodeURIComponent('Shared Drop Preview')}&creator=${encodeURIComponent(drop.artist)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-cyan-500/40 text-[10px] font-black uppercase tracking-wider text-cyan-300 transition-colors"
+              >
+                <span>{tool.label}</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -840,6 +873,25 @@ type Drop = {
 
 const INITIAL_DROPS: Drop[] = [];
 
+function mapFilmToDrop(film: any, index = 0): Drop {
+  return {
+    id: String(film.id),
+    userId: film.user_id ? String(film.user_id) : undefined,
+    title: film.title || 'Untitled Drop',
+    artist: film.artist_name || film.creator_name || 'Apex Creator',
+    genre: film.genre || 'Cyber Rap',
+    region: 'Virtual Realm',
+    plays: '—',
+    likes: String(film.upvotes || 0),
+    badge: film.tier === 'boost' ? 'Boosted ($15)' : film.is_featured ? 'Featured' : 'New Drop',
+    artworkUrl: film.artwork_url || '',
+    video_url: film.video_url || '',
+    description: film.description || '',
+    tier: film.tier,
+    imageBg: index % 2 === 0 ? 'from-amber-500/20 to-orange-600/30' : 'from-purple-500/20 to-indigo-600/30',
+  };
+}
+
 export default function HomePage() {
   const router = useRouter();
   const { user, signOut } = useAuth();
@@ -851,11 +903,21 @@ export default function HomePage() {
   const [selectedGenre, setSelectedGenre] = useState<string>('All');
   const [drops, setDrops] = useState<Drop[]>(INITIAL_DROPS);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sharedFilmId, setSharedFilmId] = useState<string | null>(null);
 
   const openDropPreview = (drop: Drop) => {
     radio.pause();
     setPlayingDrop(drop);
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paramFilmId = params.get('filmId');
+    if (paramFilmId) {
+      setSharedFilmId(paramFilmId);
+    }
+  }, []);
 
   const scrollGenres = (direction: 'left' | 'right') => {
     const container = document.getElementById('genres-scroll-container');
@@ -882,25 +944,31 @@ export default function HomePage() {
       }
 
       if (active && data) {
-        setDrops(
-          data.map((film, index) => ({
-            id: String(film.id),
-            userId: film.user_id ? String(film.user_id) : undefined,
-            title: film.title || 'Untitled Drop',
-            artist: film.artist_name || film.creator_name || 'Apex Creator',
-            genre: film.genre || 'Cyber Rap',
-            region: 'Virtual Realm',
-            plays: '—',
-            likes: String(film.upvotes || 0),
-            badge: film.tier === 'boost' ? 'Boosted ($15)' : film.is_featured ? 'Featured' : 'New Drop',
-            artworkUrl: film.artwork_url || '',
-            video_url: film.video_url || '',
-            description: film.description || '',
-            tier: film.tier,
-            imageBg:
-              index % 2 === 0 ? 'from-amber-500/20 to-orange-600/30' : 'from-purple-500/20 to-indigo-600/30',
-          }))
-        );
+        const mapped = data.map((film, index) => mapFilmToDrop(film, index));
+        setDrops(mapped);
+
+        if (sharedFilmId) {
+          const matched = mapped.find((d) => String(d.id) === String(sharedFilmId));
+          if (matched) {
+            radio.pause();
+            setPlayingDrop(matched);
+          } else {
+            const { data: singleFilm } = await supabase
+              .from('films')
+              .select('*')
+              .eq('id', sharedFilmId)
+              .maybeSingle();
+
+            if (active && singleFilm) {
+              const singleDrop = mapFilmToDrop(singleFilm, 0);
+              setDrops((prev) =>
+                prev.some((item) => item.id === singleDrop.id) ? prev : [singleDrop, ...prev]
+              );
+              radio.pause();
+              setPlayingDrop(singleDrop);
+            }
+          }
+        }
       }
     };
 
@@ -936,7 +1004,7 @@ export default function HomePage() {
       window.removeEventListener('apex-film-added', refreshAfterSubmit);
       void supabase.removeChannel(channel);
     };
-  }, []);
+  }, [sharedFilmId, radio]);
 
   const handleAuthAction = () => {
     if (isLoggedIn) {

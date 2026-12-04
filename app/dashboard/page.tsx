@@ -46,8 +46,11 @@ import AuthModal from '../AuthModal';
 import SubmitFilmModal from '../components/SubmitFilmModal';
 import BadgePopupModal from '../components/BadgePopupModal';
 import LiveStation from '../components/LiveStation';
+import OutboundAdAnalyticsCard from '../components/OutboundAdAnalyticsCard';
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient';
 import { useAuth } from '@/lib/AuthProvider';
+
+const ADMIN_EMAILS = new Set(['infernocomputerspecialist@gmail.com']);
 
 type FilmRecord = {
   id: string | number;
@@ -1221,6 +1224,7 @@ function DashboardContent() {
   const [parentalBlockUploads, setParentalBlockUploads] = useState(false);
 
   const telemetry = useCreatorTelemetry(films);
+  const isAdmin = Boolean(user?.email && ADMIN_EMAILS.has(user.email.toLowerCase()));
 
   const scrollDrops = (direction: 'left' | 'right') => {
     const el = dropsScrollRef.current;
@@ -1700,6 +1704,8 @@ function DashboardContent() {
             </div>
           </div>
         </div>
+
+        {isAdmin && <OutboundAdAnalyticsCard />}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl">
