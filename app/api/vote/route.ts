@@ -1,88 +1,129 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-export async function POST(req: Request) {
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+function getAdminClient() {
+  if (!supabaseServiceKey) {
+    throw new Error('Missing SUPABASE_SERVICE_ROLE_KEY');
+  }
+  return createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export async function POST(req: NextRequest) {
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
-      return NextResponse.json(
-        { error: 'Server voting credentials are not configured.' },
-        { status: 500 }
-      );
-    }
-
     const authHeader = req.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized: Sign in required to vote.' }, { status: 401 });
+    const token = authHeader?.replace(/^Bearer\s+/i, '').trim();
+
+    if (!token) {
+      return NextResponse.json({ error: 'Authentication required to vote.' }, { status: 401 });
     }
 
-    const token = authHeader.slice(7).trim();
-    const supabaseUserClient = createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: false },
-      global: { headers: { Authorization: `Bearer ${token}` } },
+    const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
     });
 
     const {
       data: { user },
       error: authError,
-    } = await supabaseUserClient.auth.getUser();
+    } = await authClient.auth.getUser(token);
 
     if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: Invalid or expired session.' }, { status: 401 });
+      return NextResponse.json({ error: 'Invalid or expired session.' }, { status: 401 });
     }
 
-    let body: { filmId?: string | number };
-    try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: 'Invalid request payload.' }, { status: 400 });
+    const body = (await req.json().catch(() => null)) as {
+      filmId?: string;
+      film_id?: string;
+    } | null;
+
+    const filmId = (body?.filmId ?? body?.film_id ?? '').trim();
+    if (!filmId) {
+      return NextResponse.json({ error: 'filmId is required.' }, { status: 400 });
     }
 
-    const normalizedFilmId = body?.filmId !== undefined && body?.filmId !== null
-      ? String(body.filmId).trim()
-      : '';
+    const admin = getAdminClient();
 
-    if (!normalizedFilmId) {
-      return NextResponse.json({ error: 'Missing filmId' }, { status: 400 });
+    const { data: targetFilm, error: filmError } = await admin
+      .from('films')
+      .select('id, user_id, upvotes')
+      .eq('id', filmId)
+      .single();
+
+    if (filmError || !targetFilm) {
+      return NextResponse.json({ error: 'Drop not found.' }, { status: 404 });
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
-      auth: { persistSession: false },
-    });
-
-    const { data, error } = await supabaseAdmin.rpc('cast_film_vote', {
-      p_user_id: user.id,
-      p_film_id: normalizedFilmId,
-    });
-
-    if (error) {
-      if (error.message?.includes('FILM_NOT_FOUND')) {
-        return NextResponse.json({ error: 'Film drop not found' }, { status: 404 });
-      }
-      throw error;
-    }
-
-    const row = Array.isArray(data) ? data[0] : data;
-
-    if (row?.already_voted) {
+    if (targetFilm.user_id && targetFilm.user_id === user.id) {
       return NextResponse.json(
-        {
-          error: 'You have already voted for this drop across the platform!',
-          newUpvotes: row.new_upvotes,
-        },
+        { error: 'You cannot vote on your own drop.' },
+        { status: 403 }
+      );
+    }
+
+    const { data: existingVote, error: existingVoteError } = await admin
+      .from('user_votes')
+      .select('id')
+      .eq('film_id', filmId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (existingVoteError) {
+      return NextResponse.json({ error: existingVoteError.message }, { status: 500 });
+    }
+
+    if (existingVote) {
+      return NextResponse.json(
+        { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0 },
         { status: 409 }
       );
     }
 
+    const { error: insertError } = await admin.from('user_votes').insert({
+      film_id: filmId,
+      user_id: user.id,
+    });
+
+    if (insertError) {
+      if (insertError.code === 'P0001') {
+        return NextResponse.json(
+          { error: 'You cannot vote on your own drop.' },
+          { status: 403 }
+        );
+      }
+      if (insertError.code === '23505') {
+        return NextResponse.json(
+          { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0 },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ error: insertError.message }, { status: 500 });
+    }
+
+    const nextUpvotes = Number(targetFilm.upvotes ?? 0) + 1;
+
+    const { data: updatedFilm, error: updateError } = await admin
+      .from('films')
+      .update({ upvotes: nextUpvotes })
+      .eq('id', filmId)
+      .select('id, upvotes')
+      .single();
+
+    if (updateError) {
+      return NextResponse.json({ error: updateError.message }, { status: 500 });
+    }
+
     return NextResponse.json({
       success: true,
-      newUpvotes: row?.new_upvotes ?? 0,
+      filmId,
+      upvotes: updatedFilm?.upvotes ?? nextUpvotes,
     });
-  } catch (err: any) {
-    console.error('Vote API Error:', err);
-    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+  } catch (err) {
+    console.error('Vote route error:', err);
+    return NextResponse.json({ error: 'Failed to process vote.' }, { status: 500 });
   }
 }
