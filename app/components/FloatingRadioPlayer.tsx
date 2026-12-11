@@ -1,22 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Radio, Play, Pause, SkipForward, X } from 'lucide-react';
+import { Radio, Play, Pause, X } from 'lucide-react';
 import { useRadio } from '@/lib/RadioProvider';
 
 export default function FloatingRadioPlayer() {
-  const { isPlaying, currentTrack, togglePlay, pause, nextTrack } = useRadio();
-  const [hasStarted, setHasStarted] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const { isPlaying, currentTrack, hasStarted, togglePlay, dismiss } = useRadio();
 
-  useEffect(() => {
-    if (isPlaying) {
-      setHasStarted(true);
-      setDismissed(false);
-    }
-  }, [isPlaying, currentTrack?.id]);
-
-  if (!hasStarted || !currentTrack || dismissed) return null;
+  if (!hasStarted || !currentTrack) return null;
 
   return (
     <div className="fixed bottom-4 right-4 z-50 bg-slate-900/95 backdrop-blur-md border border-amber-500/40 rounded-2xl px-4 py-3 shadow-2xl shadow-black/60 flex items-center gap-3.5 max-w-xs sm:max-w-sm">
@@ -42,15 +32,6 @@ export default function FloatingRadioPlayer() {
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={nextTrack}
-          title="Next Track"
-          className="w-8 h-8 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-amber-400 flex items-center justify-center cursor-pointer transition-colors"
-        >
-          <SkipForward className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
           onClick={togglePlay}
           title={isPlaying ? 'Pause Broadcast' : 'Resume Broadcast'}
           className="w-8 h-8 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center cursor-pointer transition-colors"
@@ -65,9 +46,7 @@ export default function FloatingRadioPlayer() {
         <button
           type="button"
           onClick={() => {
-            pause();
-            setDismissed(true);
-            setHasStarted(false);
+            dismiss();
           }}
           title="Dismiss"
           className="w-7 h-7 rounded-lg text-slate-500 hover:text-slate-300 flex items-center justify-center cursor-pointer"

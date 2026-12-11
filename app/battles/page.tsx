@@ -108,7 +108,8 @@ function BattlesContent() {
       const { data: filmsData, error } = await supabase
         .from('films')
         .select('*')
-        .order('upvotes', { ascending: false });
+        .order('upvotes', { ascending: false, nullsFirst: false })
+        .order('id', { ascending: false });
 
       if (!active) return;
       if (!error && filmsData) {
@@ -132,17 +133,11 @@ function BattlesContent() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'films' },
         (payload) => {
+          void fetchArenaData();
           if (payload.eventType === 'UPDATE') {
-            setDrops((prev) =>
-              prev.map((d) => (String(d.id) === String(payload.new.id) ? { ...d, ...payload.new } : d))
-            );
             setSelectedFilm((prev) =>
               prev && String(prev.id) === String(payload.new.id) ? { ...prev, ...payload.new } : prev
             );
-          } else if (payload.eventType === 'INSERT') {
-            setDrops((prev) => [payload.new as FilmDrop, ...prev]);
-          } else if (payload.eventType === 'DELETE') {
-            setDrops((prev) => prev.filter((d) => String(d.id) !== String(payload.old.id)));
           }
         }
       )
@@ -163,9 +158,10 @@ function BattlesContent() {
     let active = true;
     const fetchUserVotes = async () => {
       const { data: votes, error } = await supabase
-        .from('film_votes')
+        .from('user_votes')
         .select('film_id')
-        .eq('user_id', user.id);
+        .eq('user_id', user.id)
+        .not('film_id', 'is', null);
 
       if (!active) return;
       if (!error && votes) {
