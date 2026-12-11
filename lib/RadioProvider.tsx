@@ -22,95 +22,45 @@ export interface RadioTrack {
 }
 
 interface RadioContextValue {
-  tracks: RadioTrack[];
   currentTrack: RadioTrack | null;
   isPlaying: boolean;
   isLoading: boolean;
+  hasStarted: boolean;
   togglePlay: () => void;
-  play: () => void;
   pause: () => void;
-  nextTrack: () => void;
-  selectTrack: (track: RadioTrack) => void;
+  dismiss: () => void;
 }
 
 const RadioContext = createContext<RadioContextValue | undefined>(undefined);
-
-const ROTATION_LIMIT = 25;
-const CATALOG_PAGE_SIZE = 100;
-
-function isAudioUrl(value: unknown): boolean {
-  if (typeof value !== 'string' || !value.trim()) return false;
-
-  try {
-    const url = new URL(value.trim(), 'https://apex.invalid');
-    return (url.protocol === 'https:' || url.protocol === 'http:') &&
-      /\.(aac|aif|aiff|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/i.test(decodeURIComponent(url.pathname));
-  } catch {
-    return false;
-  }
-}
-
-async function loadAudioRotation(): Promise<RadioTrack[] | null> {
-  const rotation: RadioTrack[] = [];
-
-  for (let offset = 0; rotation.length < ROTATION_LIMIT; offset += CATALOG_PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from('films')
-      .select('id, title, creator_name, artist_name, genre, video_url, artwork_url, upvotes')
-      .order('upvotes', { ascending: false })
-      .order('id', { ascending: false })
-      .range(offset, offset + CATALOG_PAGE_SIZE - 1);
-
-    if (error || !data) return null;
-
-    for (const row of data) {
-      if (row.id == null || !isAudioUrl(row.video_url)) continue;
-
-      const id = String(row.id);
-      rotation.push({
-        id,
-        title: row.title || 'Untitled Drop',
-        artist: row.artist_name || row.creator_name || 'King Ducko',
-        genre: row.genre || 'Southern Hip-Hop / Southern Rap',
-        audioUrl: `/api/stream/${encodeURIComponent(id)}`,
-        artworkUrl: row.artwork_url || undefined,
-        upvotes: row.upvotes ?? 0,
-      });
-      if (rotation.length === ROTATION_LIMIT) break;
-    }
-
-    if (data.length < CATALOG_PAGE_SIZE) break;
-  }
-
-  return rotation;
-}
 
 export function RadioProvider({ children }: { children: React.ReactNode }) {
   const [tracks, setTracks] = useState<RadioTrack[]>([]);
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(supabaseConfigured);
+  const [hasStarted, setHasStarted] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (!supabaseConfigured) {
-      setIsLoading(false);
-      return;
-    }
+    if (!supabaseConfigured) return;
 
     let active = true;
     let latestRequest = 0;
 
     const loadRotation = async () => {
       const request = ++latestRequest;
-      const rotation = await loadAudioRotation();
-      if (!active || request !== latestRequest) return;
-
-      if (rotation) {
+      try {
+        const response = await fetch('/api/radio/rotation');
+        if (!response.ok) throw new Error('Radio rotation is unavailable.');
+        const { tracks: rotation }: { tracks: RadioTrack[] } = await response.json();
+        if (!active || request !== latestRequest) return;
         setTracks(rotation);
         if (rotation.length === 0) setIsPlaying(false);
+      } catch (error) {
+        console.error('Could not refresh radio rotation:', error);
+      } finally {
+        if (active && request === latestRequest) setIsLoading(false);
       }
-      setIsLoading(false);
     };
 
     void loadRotation();
@@ -162,19 +112,19 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentAudioUrl, isPlaying]);
 
-  const play = useCallback(() => {
-    if (!currentTrack) return;
-    setSelectedTrackId(currentTrack.id);
-    setIsPlaying(true);
-  }, [currentTrack]);
-
   const pause = useCallback(() => {
     setIsPlaying(false);
+  }, []);
+
+  const dismiss = useCallback(() => {
+    setIsPlaying(false);
+    setHasStarted(false);
   }, []);
 
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
     setSelectedTrackId(currentTrack.id);
+    setHasStarted(true);
     setIsPlaying((prev) => !prev);
   }, [currentTrack]);
 
@@ -187,29 +137,17 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
     });
   }, [tracks]);
 
-  const selectTrack = useCallback(
-    (track: RadioTrack) => {
-      if (!tracks.some((queuedTrack) => queuedTrack.id === track.id)) return;
-
-      setSelectedTrackId(track.id);
-      setIsPlaying(true);
-    },
-    [tracks]
-  );
-
   const value = useMemo(
     () => ({
-      tracks,
       currentTrack,
       isPlaying,
       isLoading,
+      hasStarted,
       togglePlay,
-      play,
       pause,
-      nextTrack,
-      selectTrack,
+      dismiss,
     }),
-    [tracks, currentTrack, isPlaying, isLoading, togglePlay, play, pause, nextTrack, selectTrack]
+    [currentTrack, isPlaying, isLoading, hasStarted, togglePlay, pause, dismiss]
   );
 
   return (
@@ -220,13 +158,7 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
         preload="none"
         loop={tracks.length === 1}
         onEnded={nextTrack}
-        onError={() => {
-          if (tracks.length > 1) {
-            nextTrack();
-          } else {
-            setIsPlaying(false);
-          }
-        }}
+        onError={() => setIsPlaying(false)}
       />
     </RadioContext.Provider>
   );

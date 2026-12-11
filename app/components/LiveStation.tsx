@@ -1,20 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Radio, Sparkles, Volume2, Music, SkipForward } from 'lucide-react';
+import { Radio, Sparkles, Volume2, Music } from 'lucide-react';
 import { useRadio } from '@/lib/RadioProvider';
 
 export default function LiveStation() {
-  const { tracks, currentTrack, isPlaying, isLoading, togglePlay, nextTrack } = useRadio();
-  const [listenerCount, setListenerCount] = useState(142);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setListenerCount((prev) => Math.max(1, prev + Math.floor(Math.random() * 5) - 2));
-    }, 6000);
-
-    return () => clearInterval(interval);
-  }, []);
+  const { currentTrack, isPlaying, isLoading, togglePlay } = useRadio();
 
   return (
     <div className="bg-gradient-to-r from-slate-900 via-amber-950/40 to-slate-900 border border-amber-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl relative overflow-hidden">
@@ -25,10 +15,7 @@ export default function LiveStation() {
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-wider animate-pulse">
-              <Radio className="w-3.5 h-3.5" /> LIVE ON AIR
-            </span>
-            <span className="bg-slate-950/80 border border-slate-800 text-slate-300 text-[10px] font-mono px-3 py-1 rounded-full">
-              👥 {listenerCount} Listeners Tuned In
+              <Radio className="w-3.5 h-3.5" /> {isPlaying ? 'ON AIR' : 'LIVE RADIO'}
             </span>
           </div>
 
@@ -37,7 +24,7 @@ export default function LiveStation() {
               Apex DJ Core <Sparkles className="w-5 h-5 text-amber-400" />
             </h2>
             <p className="text-xs text-slate-400">
-              AI Broadcast Host managing real-time chart rotations and community drops.
+              Audio rotation from the Project Apex charts.
             </p>
           </div>
         </div>
@@ -76,28 +63,18 @@ export default function LiveStation() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={tracks.length < 2}
-              onClick={nextTrack}
-              className="w-9 h-9 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-800 text-slate-300 hover:text-amber-400 flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
-              title="Next Track in Rotation"
-            >
-              <SkipForward className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
               disabled={!currentTrack}
               onClick={togglePlay}
-              className="w-10 h-10 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
-              title={
+              className="min-h-10 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
+              aria-label={
                 !currentTrack
                   ? 'No playable stream in rotation'
                   : isPlaying
                   ? 'Pause Station'
-                  : 'Play Station'
+                  : 'Listen Live'
               }
             >
-              {isPlaying ? <Volume2 className="w-4 h-4" /> : <span className="text-xs font-black ml-0.5">▶</span>}
+              {isPlaying ? <Volume2 className="w-4 h-4" /> : <span className="whitespace-nowrap text-xs font-black">Listen Live</span>}
             </button>
           </div>
         </div>

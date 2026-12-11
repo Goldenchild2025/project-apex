@@ -41,7 +41,8 @@ export async function POST(req: NextRequest) {
       film_id?: string;
     } | null;
 
-    const filmId = (body?.filmId ?? body?.film_id ?? '').trim();
+    const rawFilmId = body?.filmId ?? body?.film_id;
+    const filmId = typeof rawFilmId === 'string' ? rawFilmId.trim() : '';
     if (!filmId) {
       return NextResponse.json({ error: 'filmId is required.' }, { status: 400 });
     }
@@ -78,7 +79,7 @@ export async function POST(req: NextRequest) {
 
     if (existingVote) {
       return NextResponse.json(
-        { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0 },
+        { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0, newUpvotes: targetFilm.upvotes ?? 0 },
         { status: 409 }
       );
     }
@@ -97,7 +98,7 @@ export async function POST(req: NextRequest) {
       }
       if (insertError.code === '23505') {
         return NextResponse.json(
-          { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0 },
+          { error: 'You have already voted on this drop.', upvotes: targetFilm.upvotes ?? 0, newUpvotes: targetFilm.upvotes ?? 0 },
           { status: 409 }
         );
       }
@@ -121,6 +122,7 @@ export async function POST(req: NextRequest) {
       success: true,
       filmId,
       upvotes: updatedFilm?.upvotes ?? nextUpvotes,
+      newUpvotes: updatedFilm?.upvotes ?? nextUpvotes,
     });
   } catch (err) {
     console.error('Vote route error:', err);
