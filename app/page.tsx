@@ -26,7 +26,6 @@ import {
   Search,
   ChevronRight,
   ChevronLeft,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Send,
@@ -215,6 +214,10 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           </div>
         </div>
 
+        <div role="status" className={ticketSubmitted ? 'shrink-0 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-200' : 'sr-only'}>
+          {ticketSubmitted && 'Ticket saved in the support queue.'}
+        </div>
+
         <div className="overflow-y-auto pr-1 space-y-4 flex-1">
           {activeTab === 'faq' ? (
             <div className="space-y-4">
@@ -354,10 +357,6 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             <div>
               {ticketSubmitted ? (
                 <div className="bg-slate-950 border border-emerald-500/30 rounded-2xl p-8 text-center space-y-4">
-                  <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
-                  <h4 className="text-sm font-black text-white uppercase tracking-wider">
-                    Ticket saved in the support queue
-                  </h4>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto">
                     We have received your inquiry, <strong className="text-white">{ticketName}</strong>. Our support
                     team can reply to <strong className="text-amber-400">{ticketEmail}</strong>.
