@@ -9,6 +9,7 @@ import {
   Crown,
   Sparkles,
   LayoutDashboard,
+  Menu,
   Upload,
   X,
   Play,
@@ -897,6 +898,7 @@ export default function HomePage() {
   const { user, signOut } = useAuth();
   const radio = useRadio();
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [playingDrop, setPlayingDrop] = useState<Drop | null>(null);
   const isLoggedIn = Boolean(user);
@@ -1007,6 +1009,7 @@ export default function HomePage() {
   }, [sharedFilmId, radio]);
 
   const handleAuthAction = () => {
+    setMobileMenuOpen(false);
     if (isLoggedIn) {
       void signOut();
     } else {
@@ -1015,6 +1018,7 @@ export default function HomePage() {
   };
 
   const handleProtectedAction = (path: string) => {
+    setMobileMenuOpen(false);
     if (!isLoggedIn) {
       setIsAuthOpen(true);
     } else {
@@ -1071,8 +1075,12 @@ export default function HomePage() {
             </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
-            <Link href="/" className="text-amber-400">
+          <nav
+            id="home-navigation"
+            aria-label="Main navigation"
+            className={`${mobileMenuOpen ? 'flex' : 'hidden'} absolute inset-x-0 top-full flex-col items-start gap-4 border-b border-slate-800 bg-slate-950 px-4 py-5 text-[11px] font-bold uppercase tracking-wider text-slate-300 md:static md:flex md:flex-row md:items-center md:gap-5 md:border-0 md:bg-transparent md:p-0`}
+          >
+            <Link href="/" onClick={() => setMobileMenuOpen(false)} className="text-amber-400">
               Explore
             </Link>
             <Link href="/battles" className="hover:text-amber-400 transition-colors flex items-center gap-1.5">
@@ -1100,7 +1108,17 @@ export default function HomePage() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              aria-controls="home-navigation"
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-200 hover:text-amber-400 md:hidden"
+            >
+              {mobileMenuOpen ? <X aria-hidden="true" className="h-5 w-5" /> : <Menu aria-hidden="true" className="h-5 w-5" />}
+            </button>
             <button
               type="button"
               onClick={handleAuthAction}
