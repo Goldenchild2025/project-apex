@@ -1,13 +1,101 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Navbar from '../components/Navbar';
 import SubmitFilmModal from '../components/SubmitFilmModal';
 import AuthModal from '../AuthModal';
-import { Sparkles, Copy, Check, Wand2, ArrowLeft, Film } from 'lucide-react';
+import { Copy, Check, Wand2, ArrowLeft, Film } from 'lucide-react';
+import { useAuth } from '@/lib/AuthProvider';
+
+type StudioBrief = { topic: string; vibe: string; artist: string; format: string };
+
+function ProTools({ token, brief }: { token: string; brief: StudioBrief }) {
+  const [access, setAccess] = useState<'checking' | 'allowed' | 'locked' | 'error'>('checking');
+  const [pending, setPending] = useState(false);
+  const [prompt, setPrompt] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/studio/production-plan', {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+      .then((response) => {
+        setAccess(response.ok ? 'allowed' : response.status === 403 ? 'locked' : 'error');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAccess('error');
+      });
+    return () => controller.abort();
+  }, [token]);
+
+  async function buildPlan(tool: 'storyboard' | 'trailer') {
+    setPending(true);
+    setMessage('');
+    setPrompt('');
+    try {
+      const response = await fetch('/api/studio/production-plan', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...brief, tool }),
+      });
+      const result = await response.json();
+      if (response.status === 403) setAccess('locked');
+      if (!response.ok) {
+        setMessage(result.error || 'Could not build the planning prompt.');
+        return;
+      }
+      setPrompt(result.prompt);
+    } catch {
+      setMessage('Could not build the planning prompt. Try again.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (access === 'checking') return <p role="status">Checking Pro Pass…</p>;
+  if (access === 'locked') return <p role="status">Locked · Requires Pro Pass</p>;
+  if (access === 'error') return <p role="status">Could not check Pro Pass. Refresh to retry.</p>;
+
+  return (
+    <>
+      <p className="text-sm text-slate-300">
+        Use your prompt details above to create a planning prompt for your AI tool.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => void buildPlan('storyboard')} disabled={pending}
+          className="rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">
+          Build Storyboard Prompt
+        </button>
+        <button type="button" onClick={() => void buildPlan('trailer')} disabled={pending}
+          className="rounded-xl bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50">
+          Build Trailer Prompt
+        </button>
+      </div>
+      {pending && <p role="status">Building planning prompt…</p>}
+      {prompt && (
+        <>
+          <label htmlFor="production-plan" className="text-sm font-semibold">Planning prompt</label>
+          <textarea id="production-plan" readOnly value={prompt} rows={9}
+            className="block w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm" />
+          <button type="button"
+            className="rounded-xl border border-slate-600 px-4 py-2 text-sm"
+            onClick={() => void navigator.clipboard.writeText(prompt)
+              .then(() => setMessage('Prompt copied.'))
+              .catch(() => setMessage('Select the prompt text to copy it.'))}>
+            Copy Planning Prompt
+          </button>
+        </>
+      )}
+      {message && <p role="status" className="text-sm">{message}</p>}
+    </>
+  );
+}
 
 export default function StudioPage() {
+  const { session, loading } = useAuth();
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
@@ -16,27 +104,28 @@ export default function StudioPage() {
   const [vibe, setVibe] = useState('Cinematic 4K, Anamorphic Lens, Dark Neo-Noir Grading');
   const [topic, setTopic] = useState('Transition corridor security breach in Jackson, MS');
   const [generatedLyrics, setGeneratedLyrics] = useState('');
-  const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const productionSpecs = productionType.includes('Movie')
-    ? '[AI Video Spec: Sora 4K, 24fps, Cinematic Lighting, Hyper-Realistic Textures, Spatial Audio Mix]'
-    : '[AI Audio Spec: Memphis Southern Rap, Heavy 808 Sub-Bass, Gritty Vocals, BPM 140]';
-
   function handleGeneratePrompt() {
-    setGenerating(true);
-    setTimeout(() => {
-      const promptDraft = `(Cinematic Scene Setup)\nProject-Apex Global Feature Production.\nSubject: ${topic}.\nVisual Aesthetic: ${vibe}.\n\n(Storyboard Direction)\nShot 1: Wide anamorphic drone sweep over neon-lit capital corridors.\nShot 2: Close-up on ${artist} delivering high-impact neural verses.\nShot 3: Dynamic camera rotation with volumetric smoke and rain FX.\n\n${productionSpecs}`;
-      
-      setGeneratedLyrics(promptDraft);
-      setGenerating(false);
-    }, 800);
+    const spec = productionType.includes('Movie')
+      ? 'Specify framing, camera movement, lighting, and sound for each shot.'
+      : 'Specify tempo, arrangement, mood, and the cues that sync the visuals to the beat.';
+    setGeneratedLyrics([
+      `Create a ${productionType} featuring ${artist}.`,
+      `Concept: ${topic}`,
+      `Style: ${vibe}`,
+      spec,
+    ].join('\n'));
+    setCopied(false);
   }
 
-  function handleCopyPrompt() {
-    navigator.clipboard.writeText(generatedLyrics + '\n\n' + productionSpecs);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  async function handleCopyPrompt() {
+    try {
+      await navigator.clipboard.writeText(generatedLyrics);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
   }
 
   return (
@@ -50,14 +139,9 @@ export default function StudioPage() {
           <Link href="/" className="inline-flex items-center gap-1.5 text-xs text-amber-400 font-bold hover:underline">
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Home
           </Link>
-          <div className="inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 px-4 py-1.5 rounded-full text-xs font-black text-amber-400 uppercase tracking-widest">
-            <Sparkles className="w-4 h-4 text-amber-400" /> AI CINEMATIC & PROMPT STUDIO
-          </div>
-          <h1 className="text-4xl sm:text-5xl font-black text-white uppercase tracking-tight">
-            SORA & UDIO SPEC GENERATOR
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 max-w-2xl">
-            Engineer custom AI movie scripts, cinematic storyboard tags, and high-fidelity audio specifications for your virtual artists.
+          <h1 className="text-4xl font-black text-white sm:text-5xl">AI Studio</h1>
+          <p className="max-w-2xl text-sm text-slate-400">
+            Build a basic prompt for free, or use Pro Pass to plan a storyboard or trailer.
           </p>
         </div>
 
@@ -75,6 +159,7 @@ export default function StudioPage() {
                   PRODUCTION FORMAT
                 </label>
                 <select
+                  aria-label="Production format"
                   value={productionType}
                   onChange={(e) => setProductionType(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer"
@@ -90,6 +175,7 @@ export default function StudioPage() {
                   LEAD VIRTUAL ARTIST
                 </label>
                 <select
+                  aria-label="Lead virtual artist"
                   value={artist}
                   onChange={(e) => setArtist(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer"
@@ -105,6 +191,8 @@ export default function StudioPage() {
                 </label>
                 <input
                   type="text"
+                  aria-label="Visual style"
+                  maxLength={300}
                   value={vibe}
                   onChange={(e) => setVibe(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -117,6 +205,8 @@ export default function StudioPage() {
                 </label>
                 <textarea
                   rows={3}
+                  aria-label="Scene concept"
+                  maxLength={1200}
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -125,10 +215,10 @@ export default function StudioPage() {
 
               <button
                 onClick={handleGeneratePrompt}
-                disabled={generating}
+                disabled={!topic.trim() || !vibe.trim()}
                 className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-3.5 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-lg shadow-amber-500/20 cursor-pointer flex items-center justify-center gap-2"
               >
-                <Wand2 className="w-4 h-4" /> {generating ? 'Engineering Prompt...' : 'Generate AI Spec'}
+                <Wand2 className="w-4 h-4" /> Build a Prompt
               </button>
             </div>
           </div>
@@ -139,7 +229,7 @@ export default function StudioPage() {
               <div className="flex justify-between items-center border-b border-slate-800 pb-4">
                 <div>
                   <span className="text-[10px] font-mono text-amber-400 uppercase font-bold">
-                    OUTPUT SPECIFICATION • SORA & UDIO READY
+                    FREE PROMPT BUILDER
                   </span>
                   <h3 className="text-xl font-black text-white">Generated Production Prompt</h3>
                 </div>
@@ -150,13 +240,13 @@ export default function StudioPage() {
                     className="bg-slate-800 hover:bg-slate-700 text-amber-400 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all border border-slate-700 flex items-center gap-1.5 cursor-pointer"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied!' : 'Copy Spec'}
+                    {copied ? 'Copied!' : 'Copy Prompt'}
                   </button>
                 )}
               </div>
 
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 font-mono text-xs text-slate-300 whitespace-pre-line leading-relaxed min-h-[280px]">
-                {generatedLyrics || '// Click "Generate AI Spec" to build production-ready cinematic prompts and movie trailers.'}
+                {generatedLyrics || 'Your prompt will appear here.'}
               </div>
             </div>
 
@@ -166,7 +256,7 @@ export default function StudioPage() {
                   onClick={() => setIsSubmitOpen(true)}
                   className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black px-6 py-3.5 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-lg shadow-amber-500/20 cursor-pointer flex items-center gap-2"
                 >
-                  <Film className="w-4 h-4" /> Push AI Movie Drop to Submission Studio
+                  <Film className="w-4 h-4" /> Open Drop Submission
                 </button>
               </div>
             )}
@@ -174,6 +264,18 @@ export default function StudioPage() {
 
         </div>
 
+        <section aria-labelledby="pro-tools" className="space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-8">
+          <h2 id="pro-tools" className="text-xl font-bold text-white">Pro Pass Planning Tools</h2>
+          {loading ? <p role="status">Checking sign-in…</p> : session ? (
+            <ProTools key={session.user.id} token={session.access_token}
+              brief={{ topic, vibe, artist, format: productionType }} />
+          ) : (
+            <button type="button" onClick={() => setIsAuthOpen(true)}
+              className="rounded-xl border border-slate-600 px-4 py-2 text-sm">
+              Sign in to check Pro Pass
+            </button>
+          )}
+        </section>
       </main>
 
       <SubmitFilmModal isOpen={isSubmitOpen} onClose={() => setIsSubmitOpen(false)} />
