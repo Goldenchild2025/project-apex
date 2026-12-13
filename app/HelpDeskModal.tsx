@@ -1,5 +1,6 @@
 'use client';
 
+import HelpDeskAssistant from './components/HelpDeskAssistant';
 import { useSupportTicket } from '@/lib/useSupportTicket';
 import React, { useState } from 'react';
 import {
@@ -155,6 +156,13 @@ export default function HelpDeskModal({ onClose }: { onClose: () => void }) {
         <div className="overflow-y-auto pr-1 space-y-4 flex-1">
           {activeTab === 'faq' ? (
             <div className="space-y-4">
+              <HelpDeskAssistant
+                onEscalate={(category) => {
+                  setTicketCategory(category);
+                  setTicketSubmitted(false);
+                  setActiveTab('ticket');
+                }}
+              />
               {/* Parental & Teen Controls Quick-Guide (First Visible Section) */}
               <div className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -350,10 +358,12 @@ export default function HelpDeskModal({ onClose }: { onClose: () => void }) {
                       Inquiry Category
                     </label>
                     <select
+                      required
                       value={ticketCategory}
                       onChange={(e) => setTicketCategory(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500"
                     >
+                      <option value="" disabled>Choose a category</option>
                       <option value="Parental & Teen Controls / PIN">
                         Parental & Teen Controls / PIN
                       </option>
