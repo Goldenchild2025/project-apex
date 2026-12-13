@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { useSupportTicket } from '@/lib/useSupportTicket';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -84,7 +85,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
   const [ticketEmail, setTicketEmail] = useState('');
   const [ticketCategory, setTicketCategory] = useState('Parental & Teen Controls / PIN');
   const [ticketMessage, setTicketMessage] = useState('');
-  const [ticketSubmitted, setTicketSubmitted] = useState(false);
+  const { ticketSubmitted, setTicketSubmitted, ticketSubmitting, ticketError, submitTicket } = useSupportTicket();
 
   if (!isOpen) return null;
 
@@ -141,10 +142,14 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
       f.a.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const handleTicketSubmit = (e: React.FormEvent) => {
+  const handleTicketSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!ticketName || !ticketEmail || !ticketMessage) return;
-    setTicketSubmitted(true);
+    void submitTicket({
+      name: ticketName,
+      email: ticketEmail,
+      category: ticketCategory,
+      message: ticketMessage,
+    });
   };
 
   const openParentalTicket = () => {
@@ -343,11 +348,11 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                 <div className="bg-slate-950 border border-emerald-500/30 rounded-2xl p-8 text-center space-y-4">
                   <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
                   <h4 className="text-sm font-black text-white uppercase tracking-wider">
-                    Ticket Dispatched Successfully!
+                    Ticket saved in the support queue
                   </h4>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto">
                     We have received your inquiry, <strong className="text-white">{ticketName}</strong>. Our support
-                    team will review and reply to <strong className="text-amber-400">{ticketEmail}</strong> shortly.
+                    team can reply to <strong className="text-amber-400">{ticketEmail}</strong>.
                   </p>
                   <button
                     type="button"
@@ -362,12 +367,14 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                 </div>
               ) : (
                 <form onSubmit={handleTicketSubmit} className="space-y-4">
+                  {ticketError && <p role="alert" className="text-xs text-rose-300">{ticketError}</p>}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="text-[10px] font-black uppercase text-slate-400">Your Name / Moniker</label>
                       <input
                         type="text"
                         required
+                        maxLength={120}
                         placeholder="King Ducko"
                         value={ticketName}
                         onChange={(e) => setTicketName(e.target.value)}
@@ -379,6 +386,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                       <input
                         type="email"
                         required
+                        maxLength={254}
                         placeholder="creator@projectapex.ai"
                         value={ticketEmail}
                         onChange={(e) => setTicketEmail(e.target.value)}
@@ -417,6 +425,7 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                     <textarea
                       rows={4}
                       required
+                      maxLength={5000}
                       placeholder="Describe your issue, parental safety request, or billing question in detail..."
                       value={ticketMessage}
                       onChange={(e) => setTicketMessage(e.target.value)}
@@ -426,9 +435,10 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
 
                   <button
                     type="submit"
+                    disabled={ticketSubmitting}
                     className="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-black py-3.5 rounded-xl text-xs uppercase tracking-wider cursor-pointer transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20"
                   >
-                    <Send className="w-4 h-4" /> Dispatch Support Ticket
+                    <Send className="w-4 h-4" /> {ticketSubmitting ? 'Saving ticket…' : 'Submit Support Ticket'}
                   </button>
                 </form>
               )}
