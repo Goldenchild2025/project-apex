@@ -62,7 +62,8 @@ const PROJECT_APEX_GENRES = [
 ] as const;
 
 function BattlesContent() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
   const searchParams = useSearchParams();
   const targetFilmId = searchParams.get('filmId');
 
@@ -78,7 +79,11 @@ function BattlesContent() {
   const [currentIndex, setCurrentIndex] = useState(0);
 
   // Waitlist State
-  const [waitlist, setWaitlist] = useState<WaitlistEntry[]>([]);
+  const [queue, setQueue] = useState<{
+    userId: string | null;
+    entries: WaitlistEntry[] | null;
+  } | null>(null);
+  const [queueReload, setQueueReload] = useState(0);
   const [isJoining, setIsJoining] = useState(false);
   const [trackTitle, setTrackTitle] = useState('');
   const [selectedGenre, setSelectedGenre] = useState<string>(PROJECT_APEX_GENRES[0]);
@@ -94,16 +99,19 @@ function BattlesContent() {
   const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!supabaseConfigured) return;
+    if (!supabaseConfigured || authLoading) return;
 
     let active = true;
+    let latestRequest = 0;
     const fetchArenaData = async () => {
-      const { data: waitlistData } = await supabase
+      const request = ++latestRequest;
+      const { data: waitlistData, error: waitlistError } = await supabase
         .from('battle_waitlist')
         .select('*')
         .order('created_at', { ascending: true });
 
-      if (active && waitlistData) setWaitlist(waitlistData);
+      if (!active || request !== latestRequest) return;
+      setQueue({ userId, entries: waitlistError ? null : waitlistData ?? [] });
 
       const { data: filmsData, error } = await supabase
         .from('films')
@@ -111,7 +119,7 @@ function BattlesContent() {
         .order('upvotes', { ascending: false, nullsFirst: false })
         .order('id', { ascending: false });
 
-      if (!active) return;
+      if (!active || request !== latestRequest) return;
       if (!error && filmsData) {
         const ordered = [...filmsData] as FilmDrop[];
         if (targetFilmId) {
@@ -147,7 +155,7 @@ function BattlesContent() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [targetFilmId]);
+  }, [authLoading, queueReload, targetFilmId, userId]);
 
   useEffect(() => {
     if (!supabaseConfigured || !user) {
@@ -253,7 +261,11 @@ function BattlesContent() {
       if (error) throw error;
 
       if (data) {
-        setWaitlist((prev) => [...prev, data]);
+        setQueue((previous) => ({
+          userId: user.id,
+          entries: [...(previous?.userId === user.id ? previous.entries ?? [] : []), data],
+        }));
+        setQueueReload((previous) => previous + 1);
         setSuccessMsg('Successfully locked into the Battle Arena queue!');
         setTrackTitle('');
       }
@@ -339,6 +351,10 @@ function BattlesContent() {
     e.stopPropagation();
   };
 
+  const currentQueue = queue?.userId === userId ? queue : null;
+  const queueLoading = supabaseConfigured && (authLoading || currentQueue === null);
+  const queueUnavailable = !supabaseConfigured || currentQueue?.entries === null;
+  const waitlist = currentQueue?.entries ?? [];
   const filteredWaitlist =
     matchupGenre === 'all'
       ? waitlist
@@ -759,12 +775,28 @@ function BattlesContent() {
           <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-                <Users className="w-4 h-4 text-cyan-400" /> Active Challengers ({filteredWaitlist.length})
+                <Users className="w-4 h-4 text-cyan-400" /> Active Challengers
+                {!queueLoading && !queueUnavailable && ` (${filteredWaitlist.length})`}
               </h2>
               <span className="text-[10px] font-mono text-slate-400 uppercase">Next Window: Jan 1, 2027</span>
             </div>
 
-            {filteredWaitlist.length === 0 ? (
+            {queueLoading ? (
+              <p role="status" className="text-xs text-slate-400">Loading challenger queue…</p>
+            ) : queueUnavailable ? (
+              <div className="space-y-3">
+                <p role="status" className="text-xs text-slate-400">Unable to load the challenger queue.</p>
+                {supabaseConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => setQueueReload((previous) => previous + 1)}
+                    className="text-xs font-bold text-cyan-400 hover:underline"
+                  >
+                    Retry queue
+                  </button>
+                )}
+              </div>
+            ) : filteredWaitlist.length === 0 ? (
               <div className="py-12 text-center space-y-3 bg-slate-950/50 border border-slate-800 rounded-2xl p-6">
                 <p className="text-xs text-slate-400">No active challengers found for this genre filter.</p>
               </div>
