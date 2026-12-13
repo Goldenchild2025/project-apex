@@ -7,7 +7,7 @@ import Navbar from '../components/Navbar';
 import AuthModal from '../AuthModal';
 import SubmitFilmModal from '../components/SubmitFilmModal';
 import MediaPreviewModal from '../components/MediaPreviewModal';
-import { createClient, supabaseConfigured } from '@/lib/supabaseClient';
+import { createClient, publicProfileReader, supabaseConfigured } from '@/lib/supabaseClient';
 
 interface AwardNominee {
   id: string;
@@ -64,7 +64,7 @@ export default function AwardsPage() {
         .select('*')
         .order('upvotes', { ascending: false })
         .limit(20),
-      supabase
+      publicProfileReader
         .from('profiles')
         .select('id, moniker, region, bio'),
       supabase

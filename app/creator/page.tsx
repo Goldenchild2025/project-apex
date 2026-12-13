@@ -21,7 +21,7 @@ import SubmitFilmModal from '../components/SubmitFilmModal';
 import MediaPreviewModal from '../components/MediaPreviewModal';
 import Navbar from '../components/Navbar';
 import { useAuth } from '@/lib/AuthProvider';
-import { supabase, supabaseConfigured } from '@/lib/supabaseClient';
+import { supabase, publicProfileReader, supabaseConfigured } from '@/lib/supabaseClient';
 
 interface CreatorLink {
   label: string;
@@ -208,7 +208,7 @@ function CreatorContent() {
 
       if (targetUserId) {
         const [{ data: profileData }, { data: dropsData }] = await Promise.all([
-          supabase
+          publicProfileReader
             .from('profiles')
             .select('id, moniker, bio, subscription_tier, links')
             .eq('id', targetUserId)
@@ -242,7 +242,7 @@ function CreatorContent() {
         }
       } else if (targetName) {
         const [{ data: profileData }, { data: byCreator }, { data: byArtist }] = await Promise.all([
-          supabase
+          publicProfileReader
             .from('profiles')
             .select('id, moniker, bio, subscription_tier, links')
             .ilike('moniker', targetName)

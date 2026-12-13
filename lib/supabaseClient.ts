@@ -36,3 +36,17 @@ export const supabase: SupabaseClient =
         supabaseUrl || 'https://missing-project.supabase.co',
         supabaseAnonKey || 'missing-public-anon-key'
       )
+
+// Public profile cards use the anonymous database role even when a creator is signed in.
+export const publicProfileReader = createStandardClient(
+  supabaseUrl || 'https://missing-project.supabase.co',
+  supabaseAnonKey || 'missing-public-anon-key',
+  {
+    auth: {
+      storageKey: 'apex-public-profile-reader',
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  }
+)
