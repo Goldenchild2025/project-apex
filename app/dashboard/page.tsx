@@ -144,13 +144,15 @@ function EditDropModal({
 
   if (!film) return null;
 
-  const uploadToApexMedia = async (file: File, folder: 'artwork' | 'media'): Promise<string> => {
+  const ownerId = film.user_id;
+  const uploadToApexMedia = async (file: File, kind: 'art' | 'media'): Promise<string> => {
+    if (!ownerId) throw new Error('This drop has no owner assigned.');
     const ext = file.name.split('.').pop()?.toLowerCase() || 'bin';
     const safeBase = file.name
       .replace(/\.[^/.]+$/, '')
       .replace(/[^a-zA-Z0-9-_]/g, '_')
       .slice(0, 40);
-    const filePath = `${folder}/${Date.now()}-${safeBase}.${ext}`;
+    const filePath = `${kind}-${ownerId}-${crypto.randomUUID()}-${safeBase}.${ext}`;
 
     const { error: uploadError } = await supabase.storage
       .from('apex-media')
@@ -160,12 +162,12 @@ function EditDropModal({
       });
 
     if (uploadError) {
-      throw new Error(uploadError.message || `Failed to upload ${folder} file.`);
+      throw new Error(uploadError.message || `Failed to upload ${kind} file.`);
     }
 
     const { data: publicData } = supabase.storage.from('apex-media').getPublicUrl(filePath);
     if (!publicData?.publicUrl) {
-      throw new Error(`Could not resolve public URL for uploaded ${folder} file.`);
+      throw new Error(`Could not resolve public URL for uploaded ${kind} file.`);
     }
 
     return publicData.publicUrl;
@@ -192,7 +194,7 @@ function EditDropModal({
 
       if (artworkFile) {
         setStatusLabel('Uploading Artwork...');
-        finalArtworkUrl = await uploadToApexMedia(artworkFile, 'artwork');
+        finalArtworkUrl = await uploadToApexMedia(artworkFile, 'art');
         setArtworkUrl(finalArtworkUrl);
       }
 
@@ -1291,13 +1293,16 @@ function DashboardContent() {
         setParentalBlockUploads(Boolean(profileData.block_uploads));
       }
 
-      const { data: filmsData, error: filmsError } = await supabase
-        .from('films')
-        .select('*')
-        .order('id', { ascending: false });
+      const { data: filmsData } = session?.user
+        ? await supabase
+            .from('films')
+            .select('*')
+            .eq('user_id', session.user.id)
+            .order('id', { ascending: false })
+        : { data: [] };
 
       if (!active) return;
-      if (!filmsError && filmsData) {
+      if (filmsData) {
         setFilms(filmsData);
       }
 
@@ -1343,8 +1348,9 @@ function DashboardContent() {
     };
   }, [user]);
 
+  const creatorId = user?.id;
   useEffect(() => {
-    if (!supabaseConfigured) return;
+    if (!supabaseConfigured || !creatorId) return;
 
     const channel = supabase
       .channel('public:films:dashboard')
@@ -1352,14 +1358,17 @@ function DashboardContent() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'films' },
         (payload) => {
-          if (payload.eventType === 'UPDATE') {
+          if (payload.eventType === 'UPDATE' && payload.new.user_id === creatorId) {
             setFilms((prevFilms) =>
               prevFilms.map((film) =>
                 String(film.id) === String(payload.new.id) ? { ...film, ...payload.new } : film
               )
             );
-          } else if (payload.eventType === 'INSERT') {
-            setFilms((prevFilms) => [payload.new as FilmRecord, ...prevFilms]);
+          } else if (payload.eventType === 'INSERT' && payload.new.user_id === creatorId) {
+            setFilms((prevFilms) => {
+              const film = payload.new as FilmRecord;
+              return prevFilms.some((item) => item.id === film.id) ? prevFilms : [film, ...prevFilms];
+            });
           } else if (payload.eventType === 'DELETE') {
             setFilms((prevFilms) =>
               prevFilms.filter((film) => String(film.id) !== String(payload.old.id))
@@ -1372,7 +1381,7 @@ function DashboardContent() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, []);
+  }, [creatorId]);
 
   const handleExitWaitlist = async () => {
     try {
@@ -1446,9 +1455,10 @@ function DashboardContent() {
     if (!confirm('Are you sure you want to delete this drop? It will be removed from the main explore feed.')) return;
 
     try {
-      const { error } = await supabase.from('films').delete().eq('id', filmId);
+      const { data, error } = await supabase.from('films').delete().eq('id', filmId).select('id').maybeSingle();
 
       if (error) throw error;
+      if (!data) throw new Error('This drop could not be deleted from your dashboard.');
 
       setFilms((prev) => prev.filter((f) => f.id !== filmId));
       window.dispatchEvent(new Event('apex-film-added'));
