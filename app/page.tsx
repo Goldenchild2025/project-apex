@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import HelpDeskAssistant from './components/HelpDeskAssistant';
 import { useSupportTicket } from '@/lib/useSupportTicket';
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
@@ -25,7 +26,6 @@ import {
   Search,
   ChevronRight,
   ChevronLeft,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Send,
@@ -214,9 +214,20 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           </div>
         </div>
 
+        <div role="status" className={ticketSubmitted ? 'shrink-0 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-200' : 'sr-only'}>
+          {ticketSubmitted && 'Ticket saved in the support queue.'}
+        </div>
+
         <div className="overflow-y-auto pr-1 space-y-4 flex-1">
           {activeTab === 'faq' ? (
             <div className="space-y-4">
+              <HelpDeskAssistant
+                onEscalate={(category) => {
+                  setTicketCategory(category);
+                  setTicketSubmitted(false);
+                  setActiveTab('ticket');
+                }}
+              />
               {/* Parental & Teen Controls Quick-Guide */}
               <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -346,10 +357,6 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             <div>
               {ticketSubmitted ? (
                 <div className="bg-slate-950 border border-emerald-500/30 rounded-2xl p-8 text-center space-y-4">
-                  <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
-                  <h4 className="text-sm font-black text-white uppercase tracking-wider">
-                    Ticket saved in the support queue
-                  </h4>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto">
                     We have received your inquiry, <strong className="text-white">{ticketName}</strong>. Our support
                     team can reply to <strong className="text-amber-400">{ticketEmail}</strong>.
@@ -398,10 +405,12 @@ function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
                   <div className="space-y-1">
                     <label className="text-[10px] font-black uppercase text-slate-400">Inquiry Category</label>
                     <select
+                      required
                       value={ticketCategory}
                       onChange={(e) => setTicketCategory(e.target.value)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-amber-500 cursor-pointer"
                     >
+                      <option value="" disabled>Choose a category</option>
                       <option value="Parental & Teen Controls / PIN" className="bg-slate-900 text-white py-2">
                         Parental & Teen Controls / PIN
                       </option>
