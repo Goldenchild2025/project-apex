@@ -912,6 +912,125 @@ function mapFilmToDrop(film: any, index = 0): Drop {
   };
 }
 
+// Each card owns its media element; playback is coordinated by the homepage.
+function InlineDropPlayer({
+  drop,
+  onPlaybackStart,
+}: {
+  drop: Drop;
+  onPlaybackStart: (media: HTMLMediaElement) => void;
+}) {
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const [activated, setActivated] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
+  const source = drop.video_url?.split(/[?#]/)[0].toLowerCase() || '';
+  const hasMedia = Boolean(source && !/\.(png|jpe?g|webp|gif|svg|avif|bmp)$/.test(source));
+  const isAudio = /\.(aac|aif|aiff|flac|m4a|mp3|oga|ogg|opus|wav|weba)$/.test(source);
+  const streamSrc = hasMedia ? `/api/stream/${encodeURIComponent(drop.id)}` : undefined;
+
+  useEffect(() => {
+    const media = mediaRef.current;
+    return () => { media?.pause(); };
+  }, []);
+
+  const togglePlay = () => {
+    const media = mediaRef.current;
+    if (!media || !streamSrc) return;
+    if (!media.paused && !mediaError) {
+      media.pause();
+      return;
+    }
+    setActivated(true);
+    setMediaError(false);
+    if (media.error) media.load();
+    // Start in the tap handler, rather than an effect, for mobile autoplay policies.
+    onPlaybackStart(media);
+    void media.play().catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setMediaError(true);
+      setIsPlaying(false);
+    });
+  };
+
+  const mediaProps = {
+    src: streamSrc,
+    preload: 'none' as const,
+    controlsList: 'nodownload noremoteplayback',
+    disableRemotePlayback: true,
+    onPlay: (event: React.SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget.paused) return;
+      onPlaybackStart(event.currentTarget);
+      setIsPlaying(true);
+      setMediaError(false);
+    },
+    onPause: () => setIsPlaying(false),
+    onEnded: () => setIsPlaying(false),
+    onError: () => {
+      setIsPlaying(false);
+      setMediaError(true);
+    },
+  };
+  const showArtwork = !hasMedia || isAudio || !activated || mediaError;
+
+  return (
+    <div className="space-y-2">
+      <div className="w-full h-52 rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden">
+        {showArtwork && (drop.artworkUrl ? (
+          <img
+            src={drop.artworkUrl}
+            alt={drop.title}
+            draggable={false}
+            className="w-full h-full object-contain bg-slate-950 pointer-events-none"
+          />
+        ) : (
+          <div className={`w-full h-full bg-gradient-to-br ${drop.imageBg} flex items-center justify-center`}>
+            <Disc className="w-10 h-10 text-amber-400/40 animate-spin-slow" />
+          </div>
+        ))}
+        {hasMedia && !isAudio && (
+          <video
+            {...mediaProps}
+            ref={(element) => { mediaRef.current = element; }}
+            aria-label={`Video player for ${drop.title}`}
+            poster={drop.artworkUrl || undefined}
+            playsInline
+            disablePictureInPicture
+            controls={activated && !mediaError}
+            className={`absolute inset-0 w-full h-full object-contain bg-black ${showArtwork ? 'invisible' : ''}`}
+          />
+        )}
+        {hasMedia && showArtwork && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={`${isPlaying ? 'Pause' : mediaError ? 'Retry' : 'Play'} ${drop.title}`}
+            className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-black/70 ring-2 ring-white/30 cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
+          >
+            {isPlaying ? <Pause className="w-6 h-6 fill-slate-950" /> : <Play className="w-6 h-6 fill-slate-950 ml-0.5" />}
+          </button>
+        )}
+        {showArtwork && (
+          <span className="absolute top-2.5 left-2.5 bg-slate-950/80 border border-slate-800 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider z-10">
+            {drop.badge}
+          </span>
+        )}
+      </div>
+      {hasMedia && isAudio && (
+        <audio
+          {...mediaProps}
+          ref={(element) => { mediaRef.current = element; }}
+          aria-label={`Audio player for ${drop.title}`}
+          controls={activated && !mediaError}
+          className={activated && !mediaError ? 'w-full h-10 block' : 'hidden'}
+        />
+      )}
+      {!hasMedia && <p className="text-xs text-slate-400">No playable media attached.</p>}
+      {mediaError && <p role="alert" className="text-xs text-rose-300">Unable to play this stream. Tap retry to try again.</p>}
+    </div>
+  );
+}
+
 export default function HomePage() {
   const router = useRouter();
   const { user, signOut } = useAuth();
@@ -926,10 +1045,18 @@ export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sharedFilmId, setSharedFilmId] = useState<string | null>(null);
 
-  const openDropPreview = (drop: Drop) => {
-    radio.pause();
-    setPlayingDrop(drop);
+  const activeInlineMedia = useRef<HTMLMediaElement | null>(null);
+  const pauseRadio = radio.pause;
+
+  const handleInlinePlayback = (media: HTMLMediaElement) => {
+    if (activeInlineMedia.current !== media) activeInlineMedia.current?.pause();
+    activeInlineMedia.current = media;
+    pauseRadio();
   };
+
+  useEffect(() => {
+    if (radio.isPlaying || playingDrop) activeInlineMedia.current?.pause();
+  }, [radio.isPlaying, playingDrop]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -971,7 +1098,7 @@ export default function HomePage() {
         if (sharedFilmId) {
           const matched = mapped.find((d) => String(d.id) === String(sharedFilmId));
           if (matched) {
-            radio.pause();
+            pauseRadio();
             setPlayingDrop(matched);
           } else {
             const { data: singleFilm } = await supabase
@@ -985,7 +1112,7 @@ export default function HomePage() {
               setDrops((prev) =>
                 prev.some((item) => item.id === singleDrop.id) ? prev : [singleDrop, ...prev]
               );
-              radio.pause();
+              pauseRadio();
               setPlayingDrop(singleDrop);
             }
           }
@@ -1025,7 +1152,7 @@ export default function HomePage() {
       window.removeEventListener('apex-film-added', refreshAfterSubmit);
       void supabase.removeChannel(channel);
     };
-  }, [sharedFilmId, radio]);
+  }, [sharedFilmId, pauseRadio]);
 
   const handleAuthAction = () => {
     setMobileMenuOpen(false);
@@ -1347,34 +1474,11 @@ export default function HomePage() {
                   onDragStart={blockAction}
                   className="group bg-slate-900 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-4 transition-all hover:-translate-y-1 shadow-xl relative overflow-hidden flex flex-col justify-between space-y-3 select-none"
                 >
-                  <div className="w-full h-52 rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden group-hover:scale-[1.02] transition-transform">
-                    {drop.artworkUrl ? (
-                      <img
-                        src={drop.artworkUrl}
-                        alt={drop.title}
-                        draggable={false}
-                        className="w-full h-full object-contain bg-slate-950 pointer-events-none"
-                      />
-                    ) : (
-                      <div
-                        className={`w-full h-full bg-gradient-to-br ${drop.imageBg} flex items-center justify-center`}
-                      >
-                        <Disc className="w-10 h-10 text-amber-400/40 animate-spin-slow" />
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openDropPreview(drop)}
-                      className="absolute inset-0 m-auto w-10 h-10 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg shadow-amber-500/30 cursor-pointer z-20"
-                      title="Play Stream"
-                      aria-label={`Play ${drop.title}`}
-                    >
-                      <Play className="w-4 h-4 fill-slate-950 ml-0.5" />
-                    </button>
-                    <span className="absolute top-2.5 left-2.5 bg-slate-950/80 border border-slate-800 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider z-10">
-                      {drop.badge}
-                    </span>
-                  </div>
+                  <InlineDropPlayer
+                    key={`${drop.id}:${drop.video_url || ''}`}
+                    drop={drop}
+                    onPlaybackStart={handleInlinePlayback}
+                  />
 
                   <div className="space-y-1">
                     <span className="text-[9px] font-bold text-amber-400 uppercase tracking-widest">{drop.genre}</span>
