@@ -21,6 +21,7 @@ import {
   RotateCcw,
   RotateCw,
   Repeat,
+  SlidersHorizontal,
   Maximize,
   Minimize,
   Disc,
@@ -918,9 +919,15 @@ function mapFilmToDrop(film: any, index = 0): Drop {
 // Each card owns its media element; playback is coordinated by the homepage.
 function InlineDropPlayer({
   drop,
+  expanded,
+  onExpand,
+  onCollapse,
   onPlaybackStart,
 }: {
   drop: Drop;
+  expanded: boolean;
+  onExpand: () => void;
+  onCollapse: () => void;
   onPlaybackStart: (media: HTMLMediaElement) => void;
 }) {
   const mediaRef = useRef<HTMLMediaElement | null>(null);
@@ -1003,6 +1010,7 @@ function InlineDropPlayer({
   const togglePlay = () => {
     const media = mediaRef.current;
     if (!media || !streamSrc) return;
+    onExpand();
     if (!media.paused && !mediaError) {
       media.pause();
       return;
@@ -1056,10 +1064,11 @@ function InlineDropPlayer({
       setMediaError(true);
     },
   };
-  const showArtwork = !hasMedia || isAudio || !activated || mediaError;
+  const showControls = expanded || fullscreen;
+  const showArtwork = !hasMedia || isAudio || !activated || mediaError || (!showControls && !isPlaying);
 
   return (
-    <div ref={panelRef} className={`space-y-2 bg-slate-950 rounded-xl overflow-hidden ${fullscreen ? "w-full h-full flex flex-col justify-center p-3" : ""}`}>
+    <div ref={panelRef} data-inline-player={drop.id} className={`space-y-2 bg-slate-950 rounded-xl overflow-hidden ${fullscreen ? "w-full h-full flex flex-col justify-center p-3" : ""}`}>
       <div className={`w-full ${fullscreen ? 'flex-1 min-h-0' : 'h-52'} rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden`}>
         {showArtwork && (drop.artworkUrl ? (
           <img
@@ -1085,15 +1094,26 @@ function InlineDropPlayer({
             className={`absolute inset-0 w-full h-full object-contain bg-black ${showArtwork ? 'invisible' : ''}`}
           />
         )}
-        {hasMedia && !activated && (
-          <button
-            type="button"
-            onClick={togglePlay}
-            aria-label={`${isPlaying ? 'Pause' : mediaError ? 'Retry' : 'Play'} ${drop.title}`}
-            className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-black/70 ring-2 ring-white/30 cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
-          >
-            <Play className="w-6 h-6 fill-slate-950 ml-0.5" />
-          </button>
+        {hasMedia && !showControls && (
+          isPlaying ? (
+            <button
+              type="button"
+              onClick={onExpand}
+              aria-label={`Show controls for ${drop.title}`}
+              className="absolute bottom-3 right-3 min-h-11 px-3 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center gap-2 font-bold text-xs shadow-lg shadow-black/70 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+            >
+              <SlidersHorizontal className="w-4 h-4" /> Controls
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={`${mediaError ? 'Retry' : 'Play'} ${drop.title}`}
+              className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-black/70 ring-2 ring-white/30 cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
+            >
+              <Play className="w-6 h-6 fill-slate-950 ml-0.5" />
+            </button>
+          )
         )}
         {showArtwork && (
           <span className="absolute top-2.5 left-2.5 bg-slate-950/80 border border-slate-800 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider z-10">
@@ -1111,8 +1131,16 @@ function InlineDropPlayer({
           className="hidden"
         />
       )}
-      {hasMedia && activated && (
+      {hasMedia && showControls && (
         <div className="p-2 sm:p-3 border border-slate-800 rounded-xl bg-slate-900 space-y-1.5 shrink-0">
+          {!fullscreen && (
+            <div className="flex justify-end">
+              <button type="button" onClick={onCollapse} aria-label={`Hide controls for ${drop.title}`}
+                className="flex items-center gap-1 min-h-10 px-2 rounded-lg text-xs text-slate-300 hover:text-amber-400 hover:bg-slate-800">
+                <ChevronUp className="w-4 h-4" /> Hide controls
+              </button>
+            </div>
+          )}
           <input type="range" aria-label={`Seek ${drop.title}`} min={0} max={duration || 1} step={0.1}
             value={Math.min(position, duration || 1)} disabled={!duration || mediaError}
             onChange={(event) => seek(Number(event.target.value))}
@@ -1190,6 +1218,7 @@ export default function HomePage() {
   const [sharedFilmId, setSharedFilmId] = useState<string | null>(null);
 
   const activeInlineMedia = useRef<HTMLMediaElement | null>(null);
+  const [expandedDropId, setExpandedDropId] = useState<string | null>(null);
   const pauseRadio = radio.pause;
 
   const handleInlinePlayback = (media: HTMLMediaElement) => {
@@ -1201,6 +1230,25 @@ export default function HomePage() {
   useEffect(() => {
     if (radio.isPlaying || playingDrop) activeInlineMedia.current?.pause();
   }, [radio.isPlaying, playingDrop]);
+
+  // Collapse on completed clicks (not pointerdown, which could shift the target
+  // before the next card receives its click). Keep playback separate from UI.
+  useEffect(() => {
+    const onOutsideClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || document.fullscreenElement) return;
+      const targetId = event.target.closest('[data-inline-player]')?.getAttribute('data-inline-player');
+      setExpandedDropId((current) => current && current !== targetId ? null : current);
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.fullscreenElement) setExpandedDropId(null);
+    };
+    document.addEventListener('click', onOutsideClick, true);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('click', onOutsideClick, true);
+      document.removeEventListener('keydown', onEscape);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1621,6 +1669,9 @@ export default function HomePage() {
                   <InlineDropPlayer
                     key={`${drop.id}:${drop.video_url || ''}`}
                     drop={drop}
+                    expanded={expandedDropId === drop.id}
+                    onExpand={() => setExpandedDropId(drop.id)}
+                    onCollapse={() => setExpandedDropId((current) => current === drop.id ? null : current)}
                     onPlaybackStart={handleInlinePlayback}
                   />
 
