@@ -18,6 +18,9 @@ import {
   Pause,
   Volume2,
   VolumeX,
+  RotateCcw,
+  RotateCw,
+  Repeat,
   Maximize,
   Minimize,
   Disc,
@@ -921,6 +924,16 @@ function InlineDropPlayer({
   onPlaybackStart: (media: HTMLMediaElement) => void;
 }) {
   const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [loop, setLoop] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
   const [activated, setActivated] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [mediaError, setMediaError] = useState(false);
@@ -934,6 +947,59 @@ function InlineDropPlayer({
     return () => { media?.pause(); };
   }, []);
 
+  useEffect(() => {
+    const update = () => setFullscreen(document.fullscreenElement === panelRef.current);
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, []);
+
+  const seek = (seconds: number) => {
+    const media = mediaRef.current;
+    if (!media || !Number.isFinite(media.duration) || media.duration <= 0) return;
+    media.currentTime = Math.min(Math.max(0, seconds), media.duration);
+    setPosition(media.currentTime);
+  };
+
+  const toggleMute = () => {
+    const media = mediaRef.current;
+    if (!media) return;
+    if (!media.muted && media.volume === 0) media.volume = 1;
+    else media.muted = !media.muted;
+    setMuted(media.muted);
+    setVolume(media.volume);
+  };
+
+  const changeVolume = (value: number) => {
+    const media = mediaRef.current;
+    if (!media) return;
+    media.volume = value;
+    media.muted = value === 0;
+    setVolume(media.volume);
+    setMuted(media.muted);
+  };
+
+  const toggleFullscreen = async () => {
+    setFullscreenError(false);
+    try {
+      if (document.fullscreenElement === panelRef.current) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (panelRef.current?.requestFullscreen) {
+        await panelRef.current.requestFullscreen();
+        return;
+      }
+    } catch { /* Native video fullscreen is the fallback on mobile Safari. */ }
+    const video = mediaRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    try {
+      if (video?.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+        return;
+      }
+    } catch { /* Report unsupported fullscreen without interrupting playback. */ }
+    setFullscreenError(true);
+  };
+
   const togglePlay = () => {
     const media = mediaRef.current;
     if (!media || !streamSrc) return;
@@ -943,6 +1009,8 @@ function InlineDropPlayer({
     }
     setActivated(true);
     setMediaError(false);
+    setBuffering(true);
+    if (media.ended) media.currentTime = 0;
     if (media.error) media.load();
     // Start in the tap handler, rather than an effect, for mobile autoplay policies.
     onPlaybackStart(media);
@@ -950,6 +1018,7 @@ function InlineDropPlayer({
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setMediaError(true);
       setIsPlaying(false);
+      setBuffering(false);
     });
   };
 
@@ -958,24 +1027,40 @@ function InlineDropPlayer({
     preload: 'none' as const,
     controlsList: 'nodownload noremoteplayback',
     disableRemotePlayback: true,
+    onLoadedMetadata: (event: React.SyntheticEvent<HTMLMediaElement>) => {
+      const value = event.currentTarget.duration;
+      setDuration(Number.isFinite(value) && value > 0 ? value : 0);
+    },
+    onDurationChange: (event: React.SyntheticEvent<HTMLMediaElement>) => {
+      const value = event.currentTarget.duration;
+      setDuration(Number.isFinite(value) && value > 0 ? value : 0);
+    },
+    onTimeUpdate: (event: React.SyntheticEvent<HTMLMediaElement>) => setPosition(event.currentTarget.currentTime),
+    onPlaying: () => setBuffering(false),
+    onWaiting: () => setBuffering(true),
+    onVolumeChange: (event: React.SyntheticEvent<HTMLMediaElement>) => {
+      setVolume(event.currentTarget.volume);
+      setMuted(event.currentTarget.muted);
+    },
     onPlay: (event: React.SyntheticEvent<HTMLMediaElement>) => {
       if (event.currentTarget.paused) return;
       onPlaybackStart(event.currentTarget);
       setIsPlaying(true);
       setMediaError(false);
     },
-    onPause: () => setIsPlaying(false),
-    onEnded: () => setIsPlaying(false),
+    onPause: () => { setIsPlaying(false); setBuffering(false); },
+    onEnded: () => { setIsPlaying(false); setBuffering(false); },
     onError: () => {
       setIsPlaying(false);
+      setBuffering(false);
       setMediaError(true);
     },
   };
   const showArtwork = !hasMedia || isAudio || !activated || mediaError;
 
   return (
-    <div className="space-y-2">
-      <div className="w-full h-52 rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden">
+    <div ref={panelRef} className={`space-y-2 bg-slate-950 rounded-xl overflow-hidden ${fullscreen ? "w-full h-full flex flex-col justify-center p-3" : ""}`}>
+      <div className={`w-full ${fullscreen ? 'flex-1 min-h-0' : 'h-52'} rounded-xl bg-slate-950 border border-slate-800 relative flex items-center justify-center overflow-hidden`}>
         {showArtwork && (drop.artworkUrl ? (
           <img
             src={drop.artworkUrl}
@@ -996,18 +1081,18 @@ function InlineDropPlayer({
             poster={drop.artworkUrl || undefined}
             playsInline
             disablePictureInPicture
-            controls={activated && !mediaError}
+            controls={false}
             className={`absolute inset-0 w-full h-full object-contain bg-black ${showArtwork ? 'invisible' : ''}`}
           />
         )}
-        {hasMedia && showArtwork && (
+        {hasMedia && !activated && (
           <button
             type="button"
             onClick={togglePlay}
             aria-label={`${isPlaying ? 'Pause' : mediaError ? 'Retry' : 'Play'} ${drop.title}`}
             className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-black/70 ring-2 ring-white/30 cursor-pointer z-20 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
           >
-            {isPlaying ? <Pause className="w-6 h-6 fill-slate-950" /> : <Play className="w-6 h-6 fill-slate-950 ml-0.5" />}
+            <Play className="w-6 h-6 fill-slate-950 ml-0.5" />
           </button>
         )}
         {showArtwork && (
@@ -1021,9 +1106,68 @@ function InlineDropPlayer({
           {...mediaProps}
           ref={(element) => { mediaRef.current = element; }}
           aria-label={`Audio player for ${drop.title}`}
-          controls={activated && !mediaError}
-          className={activated && !mediaError ? 'w-full h-10 block' : 'hidden'}
+          controls={false}
+          loop={loop}
+          className="hidden"
         />
+      )}
+      {hasMedia && activated && (
+        <div className="p-2 sm:p-3 border border-slate-800 rounded-xl bg-slate-900 space-y-1.5 shrink-0">
+          <input type="range" aria-label={`Seek ${drop.title}`} min={0} max={duration || 1} step={0.1}
+            value={Math.min(position, duration || 1)} disabled={!duration || mediaError}
+            onChange={(event) => seek(Number(event.target.value))}
+            className="w-full min-h-8 accent-amber-400 cursor-pointer disabled:opacity-40" />
+          <div className="flex justify-between text-[11px] text-slate-400 tabular-nums">
+            <span>{formatTime(position)}</span>
+            <span>{buffering && isPlaying ? 'Buffering…' : formatTime(duration)}</span>
+          </div>
+          <div className="flex items-center justify-center gap-2">
+            <button type="button" disabled={!duration || mediaError} aria-label={`Back 10 seconds ${drop.title}`}
+              onClick={() => seek((mediaRef.current?.currentTime || 0) - 10)}
+              className="flex flex-col items-center justify-center w-11 h-11 rounded-lg text-amber-400 hover:bg-slate-800 disabled:opacity-30">
+              <RotateCcw className="w-4 h-4" /><span className="text-[10px] font-bold">10s</span>
+            </button>
+            <button type="button" onClick={togglePlay} aria-label={`${mediaError ? 'Retry' : isPlaying ? 'Pause' : 'Play'} ${drop.title}`}
+              className="w-12 h-12 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-full flex justify-center items-center shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400">
+              {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current ml-0.5" />}
+            </button>
+            <button type="button" disabled={!duration || mediaError} aria-label={`Forward 10 seconds ${drop.title}`}
+              onClick={() => seek((mediaRef.current?.currentTime || 0) + 10)}
+              className="flex flex-col items-center justify-center w-11 h-11 rounded-lg text-amber-400 hover:bg-slate-800 disabled:opacity-30">
+              <RotateCw className="w-4 h-4" /><span className="text-[10px] font-bold">10s</span>
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-1">
+            <button type="button" onClick={toggleMute} aria-label={`${muted || !volume ? 'Unmute' : 'Mute'} ${drop.title}`}
+              className="min-w-11 min-h-11 rounded-lg text-amber-400 flex items-center justify-center hover:bg-slate-800">
+              {muted || !volume ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            </button>
+            <input type="range" aria-label={`Volume ${drop.title}`} min={0} max={1} step={0.05}
+              value={muted ? 0 : volume} onChange={(event) => changeVolume(Number(event.target.value))}
+              className="min-w-0 flex-1 accent-amber-400 min-h-8 cursor-pointer" />
+            {isAudio ? (
+              <button type="button" aria-pressed={loop} aria-label={`Repeat ${drop.title}`}
+                onClick={() => setLoop((previous) => !previous)}
+                className={`min-w-11 min-h-11 rounded-lg flex items-center justify-center ${loop ? 'bg-amber-500 text-slate-950' : 'text-amber-400 hover:bg-slate-800'}`}>
+                <Repeat className="w-5 h-5" />
+              </button>
+            ) : (
+              <>
+                <select value={speed} aria-label={`Playback speed ${drop.title}`}
+                  onChange={(event) => { const rate = Number(event.target.value); if (mediaRef.current) mediaRef.current.playbackRate = rate; setSpeed(rate); }}
+                  className="bg-slate-950 text-amber-400 rounded-lg font-bold text-xs min-h-11 px-1 border border-slate-700">
+                  {[0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}x</option>)}
+                </select>
+                <button type="button" aria-label={`${fullscreen ? 'Exit fullscreen' : 'Fullscreen'} ${drop.title}`}
+                  onClick={() => void toggleFullscreen()}
+                  className="min-w-11 min-h-11 rounded-lg flex items-center justify-center text-amber-400 hover:bg-slate-800">
+                  {fullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
+                </button>
+              </>
+            )}
+          </div>
+          {fullscreenError && <p role="status" className="text-xs text-slate-400">Fullscreen is unavailable in this browser.</p>}
+        </div>
       )}
       {!hasMedia && <p className="text-xs text-slate-400">No playable media attached.</p>}
       {mediaError && <p role="alert" className="text-xs text-rose-300">Unable to play this stream. Tap retry to try again.</p>}
