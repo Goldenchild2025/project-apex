@@ -125,12 +125,7 @@ export async function POST(req: Request) {
 
     const isPro = tier === 'pro';
     const isBoost = tier === 'boost';
-    const boostPriceId =
-      process.env.STRIPE_PRICE_BOOST?.trim() ||
-      process.env.STRIPE_BOOST_PRICE_ID?.trim();
-    const featuredPriceId =
-      process.env.STRIPE_PRICE_FEATURED?.trim() ||
-      process.env.STRIPE_CREATOR_PRO_PRICE_ID?.trim();
+    // Both per-drop offers use explicit one-time pricing. Legacy catalog prices may recur.
     const proPriceId =
       process.env.STRIPE_PRICE_PRO?.trim() ||
       process.env.STRIPE_PRO_PASS_PRICE_ID?.trim();
@@ -154,9 +149,7 @@ export async function POST(req: Request) {
             quantity: 1,
           };
     } else if (isBoost) {
-      lineItem = boostPriceId
-        ? { price: boostPriceId, quantity: 1 }
-        : {
+      lineItem = {
             price_data: {
               currency: 'usd',
               product_data: {
@@ -168,9 +161,7 @@ export async function POST(req: Request) {
             quantity: 1,
           };
     } else {
-      lineItem = featuredPriceId
-        ? { price: featuredPriceId, quantity: 1 }
-        : {
+      lineItem = {
             price_data: {
               currency: 'usd',
               product_data: {
@@ -184,7 +175,7 @@ export async function POST(req: Request) {
           };
     }
 
-    const priceId=isPro ? proPriceId : isBoost ? boostPriceId : featuredPriceId;
+    const priceId=isPro ? proPriceId : undefined;
     if (priceId && !validPrice(await stripe.prices.retrieve(priceId),tier)) {
       return NextResponse.json({error:'Price configuration does not match this tier.'},{status:503});
     }
@@ -202,6 +193,8 @@ export async function POST(req: Request) {
 
     // 5. Create Stripe Checkout Session
     const session = order.session_id ? await stripe.checkout.sessions.retrieve(order.session_id) : await stripe.checkout.sessions.create({
+      // Staging endpoint receives synchronous card completions and expirations.
+      payment_method_types: ['card'],
       mode: isPro ? 'subscription' : 'payment',
       customer_email: verifiedEmail,
       line_items: [lineItem],
