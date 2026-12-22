@@ -1,3 +1,4 @@
+import { EXTRA_GENRES } from '@/lib/genres';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -19,6 +20,7 @@ const ALLOWED_GENRES = new Set([
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ]);
 
 const ALLOWED_RATINGS = new Set([

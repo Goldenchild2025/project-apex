@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import React, { useEffect, useState } from 'react';
 import { X, Save, Loader2, Upload } from 'lucide-react';
 import { supabase, supabaseConfigured } from '@/lib/supabaseClient';
@@ -25,11 +27,16 @@ const GENRE_OPTIONS = [
   'Esoteric / Spiritual Lofi',
   'Hyperpop & Glitchcore',
   'Synthwave',
+  'Reggae',
+  'Blues',
+  'Country',
+  'R&B',
   'AI Movies',
   'Short Films',
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ];
 
 interface EditDropModalProps {

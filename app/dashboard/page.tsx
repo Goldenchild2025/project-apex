@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import React, { useEffect, useState, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -98,6 +100,7 @@ const EDIT_GENRE_OPTIONS = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ];
 
 function formatTime(seconds: number): string {

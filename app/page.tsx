@@ -1,5 +1,7 @@
 ﻿'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import HelpDeskAssistant from './components/HelpDeskAssistant';
 import { useSupportTicket } from '@/lib/useSupportTicket';
 import React, { useState, useEffect, useRef } from 'react';
@@ -65,6 +67,7 @@ const PROJECT_APEX_GENRES = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ] as const;
 
 const SHARED_PARTNER_TOOLS = [

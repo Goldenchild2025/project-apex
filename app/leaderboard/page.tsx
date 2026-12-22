@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_VIDEO_GENRES } from '@/lib/genres';
+
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import Navbar from '../components/Navbar';
@@ -35,6 +37,7 @@ const VIDEO_GENRES = new Set([
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_VIDEO_GENRES,
 ]);
 
 function isAudioDrop(film: FilmRecord): boolean {

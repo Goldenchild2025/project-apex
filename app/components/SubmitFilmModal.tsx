@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient, supabaseConfigured } from '@/lib/supabaseClient';
@@ -24,6 +26,7 @@ const PROJECT_APEX_GENRES = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ] as const;
 
 type SubmissionTier = 'free' | 'boost' | 'featured' | 'pro';
