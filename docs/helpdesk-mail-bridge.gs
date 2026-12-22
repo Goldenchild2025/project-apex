@@ -13,10 +13,34 @@ function apexAddress_(value) {
   const match=String(value||'').match(/<([^>]+)>/);
   return (match?match[1]:String(value||'')).trim().toLowerCase();
 }
+function apexAlreadySent_(subject) {
+  let pageToken;
+  do {
+    const options={q:'in:sent to:'+APEX_MAILBOX+' subject:"'+subject+'"',maxResults:100};
+    if(pageToken)options.pageToken=pageToken;
+    const page=Gmail.Users.Messages.list('me',options);
+    for(const item of page.messages||[]) {
+      const message=Gmail.Users.Messages.get('me',item.id,{format:'metadata',metadataHeaders:['Subject','From','To']});
+      const headers=message.payload?.headers||[];
+      const header=name=>headers.find(h=>h.name.toLowerCase()===name.toLowerCase())?.value||'';
+      if(message.labelIds?.includes('SENT')&&header('Subject')===subject&&
+         apexAddress_(header('From'))===APEX_MAILBOX&&apexAddress_(header('To'))===APEX_MAILBOX)return true;
+    }
+    pageToken=page.nextPageToken;
+  }while(pageToken);
+  return false;
+}
+function apexSend_(subject,body) {
+  const mime=['From: '+APEX_MAILBOX,'To: '+APEX_MAILBOX,'Subject: '+subject,
+    'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: 7bit','',
+    body.replace(/\r?\n/g,'\r\n')].join('\r\n');
+  const response=Gmail.Users.Messages.send({raw:Utilities.base64EncodeWebSafe(mime,Utilities.Charset.UTF_8)},'me');
+  if(!response?.id)throw new Error('Mail send not confirmed');
+}
 function authorizeApexMailBridge() {
   if(Session.getEffectiveUser().getEmail().toLowerCase()!==APEX_MAILBOX) throw new Error('Wrong mailbox');
-  // Authorize Gmail read/send only in the dedicated support account.
-  GmailApp.search('in:sent to:'+APEX_MAILBOX,0,1);
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  Gmail.Users.Messages.list('me',{q:'in:sent to:'+APEX_MAILBOX,maxResults:1});
   console.log('APEX_HELPDESK_AUTHORIZED');
 }
 function doPost(e) {
@@ -34,11 +58,10 @@ function doPost(e) {
     if(!lock.tryLock(10000))return apexJson_({ok:false});
     const subject='Project Apex Help Desk | New ticket '+id;
     const recent=JSON.parse(props.getProperty('APEX_RECENT_SENT')||'[]');
-    if(recent.includes(id)||GmailApp.search('in:sent to:'+APEX_MAILBOX+' subject:"'+subject+'"',0,20)
-       .some(t=>t.getMessages().some(m=>m.getSubject()===subject&&apexAddress_(m.getFrom())===APEX_MAILBOX&&apexAddress_(m.getTo())===APEX_MAILBOX))) {
+    if(recent.includes(id)||apexAlreadySent_(subject)) {
       return apexJson_({ok:true,ticketId:id,mailbox:APEX_MAILBOX,result:'already_sent'});
     }
-    GmailApp.sendEmail(APEX_MAILBOX,subject,'A new Project Apex Help Desk ticket is ready for review.\n\nTicket reference: '+id+'\nReceived: '+new Date(body.receivedAt).toISOString()+'\n\nPrivate support queue: '+APEX_QUEUE_URL);
+    apexSend_(subject,'A new Project Apex Help Desk ticket is ready for review.\n\nTicket reference: '+id+'\nReceived: '+new Date(body.receivedAt).toISOString()+'\n\nPrivate support queue: '+APEX_QUEUE_URL);
     props.setProperty('APEX_RECENT_SENT',JSON.stringify([...recent,id].slice(-100)));
     return apexJson_({ok:true,ticketId:id,mailbox:APEX_MAILBOX,result:'sent'});
   }catch{
