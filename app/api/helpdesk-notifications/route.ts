@@ -21,6 +21,13 @@ export async function POST(req: NextRequest) {
       !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(bridgeUrl)) {
     return json({error:'notification service not configured'},503);
   }
+  // Never let a Preview test read or change production ticket records.
+  if (process.env.VERCEL_ENV === 'preview' && dbUrl !== 'https://yixieujxjygnphefhtzm.supabase.co') {
+    return json({error:'preview database isolation check failed'},503);
+  }
+  if (process.env.VERCEL_ENV === 'production' && dbUrl !== 'https://flqxswsiescshbdzcqwj.supabase.co') {
+    return json({error:'production database isolation check failed'},503);
+  }
   const body = await req.json().catch(() => null);
   const ticketId = body?.ticketId;
   const stamp = body?.sentAt;
