@@ -76,7 +76,7 @@ export async function POST(req: Request) {
       .toLowerCase()
       .trim();
 
-    if (!supabaseUrl || !supabaseAnonKey) {
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
       return NextResponse.json(
         { error: 'Server Supabase configuration is missing.' },
         { status: 500 }
@@ -99,7 +99,7 @@ export async function POST(req: Request) {
 
       if (!authError && user) {
         userId = user.id;
-        userEmail = (user.email || '').toLowerCase().trim();
+        userEmail = (user.email_confirmed_at ? user.email || '' : '').toLowerCase().trim();
       }
     }
 
@@ -193,6 +193,11 @@ export async function POST(req: Request) {
       serviceRoleKey || supabaseAnonKey,
       { auth: { persistSession: false, autoRefreshToken: false } }
     );
+
+    const access=await supabaseAdmin.from('profiles').select('block_uploads,block_purchases').eq('id',userId).maybeSingle();
+    if(access.error) throw access.error;
+    if(access.data?.block_uploads || (isPaidTier && access.data?.block_purchases))
+      return NextResponse.json({error:'Account restrictions prevent this submission.'},{status:403});
 
     const submittedArtistName =
       typeof artistName === 'string' && artistName.trim() ? artistName.trim() : '';

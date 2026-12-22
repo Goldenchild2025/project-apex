@@ -149,7 +149,7 @@ export default function CreatorDashboardModal({ isOpen, onClose, films }: Creato
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ filmId }),
+        body: JSON.stringify({ filmId: String(filmId), tier: 'featured' }),
       });
 
       const data: { url?: string; error?: string } = await res.json();
@@ -172,7 +172,7 @@ export default function CreatorDashboardModal({ isOpen, onClose, films }: Creato
         <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
           <div>
             <h3 className="text-xl font-bold text-white">Creator Portal & Monetization</h3>
-            <p className="text-xs text-zinc-400">Manage your public profile links, submissions, and Featured Spotlight boosts ($25/mo)</p>
+            <p className="text-xs text-zinc-400">Manage your public profile links, submissions, and Featured Spotlight boosts ($25/drop)</p>
           </div>
           <button onClick={onClose} className="text-zinc-400 hover:text-white p-2 rounded-lg hover:bg-zinc-800 transition cursor-pointer">
             ✕
@@ -351,7 +351,7 @@ export default function CreatorDashboardModal({ isOpen, onClose, films }: Creato
                       <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
                         {film.is_featured ? (
                           <span className="px-3 py-2 bg-emerald-950 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-semibold">
-                            Boosted ($25/mo Paid)
+                            Boosted ($25/drop Paid)
                           </span>
                         ) : (
                           <button
@@ -359,7 +359,7 @@ export default function CreatorDashboardModal({ isOpen, onClose, films }: Creato
                             disabled={processingId === film.id}
                             className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-bold rounded-lg text-xs transition shadow-md shadow-amber-500/20 cursor-pointer"
                           >
-                            {processingId === film.id ? 'Connecting...' : 'Boost to Featured ($25/mo)'}
+                            {processingId === film.id ? 'Connecting...' : 'Boost to Featured ($25/drop)'}
                           </button>
                         )}
                       </div>

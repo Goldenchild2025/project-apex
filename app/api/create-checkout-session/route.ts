@@ -4,24 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 
 export const runtime = 'nodejs';
 
-function resolveOrigin(req: Request): string {
-  const configured = (
-    process.env.NEXT_PUBLIC_APP_URL ||
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/$/, '');
-
-  if (configured) return configured;
-
-  const reqOrigin = req.headers.get('origin')?.trim().replace(/\/$/, '');
-  if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
-    return reqOrigin;
-  }
-
-  return 'http://localhost:3000';
-}
+import { validPrice, checkoutEnvironment } from '@/lib/checkout';
 
 export async function POST(req: Request) {
   try {
@@ -30,6 +13,9 @@ export async function POST(req: Request) {
     const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || '';
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
 
+    if (!serviceRoleKey || !checkoutEnvironment(stripeSecretKey,supabaseUrl)) {
+      return NextResponse.json({error:'Checkout environment unavailable.'},{status:503});
+    }
     if (!stripeSecretKey) {
       return NextResponse.json(
         { error: 'Stripe is not configured on the server (missing STRIPE_SECRET_KEY).' },
@@ -84,7 +70,7 @@ export async function POST(req: Request) {
 
     // 2. Parse & validate request payload
     const body = await req.json();
-    const { filmId, tier, email } = body ?? {};
+    const { filmId, tier } = body ?? {};
 
     if (!filmId || typeof filmId !== 'string') {
       return NextResponse.json({ error: 'A valid filmId is required.' }, { status: 400 });
@@ -109,7 +95,7 @@ export async function POST(req: Request) {
 
     const { data: film, error: filmError } = await supabaseAdmin
       .from('films')
-      .select('id, user_id, title')
+      .select('id, user_id, title, tier, genre, payment_status')
       .eq('id', filmId)
       .maybeSingle();
 
@@ -124,17 +110,17 @@ export async function POST(req: Request) {
       );
     }
 
-    // Record pending requested tier before redirecting to Stripe
-    await supabaseAdmin
-      .from('films')
-      .update({
-        requested_tier: tier,
-        payment_status: 'pending',
-      })
-      .eq('id', film.id);
-
-    // 4. Resolve origin URL for success / cancel redirects
-    const origin = resolveOrigin(req);
+    const {data:profile,error:profileError}=await supabaseAdmin.from('profiles')
+      .select('block_purchases,subscription_tier,stripe_subscription_id,subscription_status').eq('id',verifiedUserId).maybeSingle();
+    if (profileError) throw profileError;
+    if (profile?.block_purchases || (film.genre==='AI Movies' && tier==='boost')) {
+      return NextResponse.json({error:'This purchase is unavailable.'},{status:403});
+    }
+    if (film.tier===tier || film.tier==='pro' || (film.tier==='featured' && tier==='boost') ||
+        (tier==='pro' && (profile?.subscription_tier==='pro' || (profile?.stripe_subscription_id && profile.subscription_status!=='canceled')))) {
+      return NextResponse.json({error:'This benefit is already active or a subscription exists.'},{status:409});
+    }
+    const origin = 'https://apex-platform-live-git-staging-infernocomputerspecialist-5250.vercel.app';
     const stripe = new Stripe(stripeSecretKey);
 
     const isPro = tier === 'pro';
@@ -198,16 +184,26 @@ export async function POST(req: Request) {
           };
     }
 
+    const priceId=isPro ? proPriceId : isBoost ? boostPriceId : featuredPriceId;
+    if (priceId && !validPrice(await stripe.prices.retrieve(priceId),tier)) {
+      return NextResponse.json({error:'Price configuration does not match this tier.'},{status:503});
+    }
+    const orders=()=>supabaseAdmin.from('apex_checkout_orders');
+    const {data:created,error:reserveError}=await orders().insert({film_id:film.id,user_id:verifiedUserId,tier}).select().single();
+    if (reserveError && reserveError.code!=='23505') throw reserveError;
+    const order=created || (await orders().select().eq('film_id',film.id).eq('user_id',verifiedUserId).eq('state','open').maybeSingle()).data;
+    if (!order || order.tier!==tier) return NextResponse.json({error:'Finish the existing checkout or wait for it to expire.'},{status:409});
     const metadata = {
+      orderId: order.id,
       filmId: String(film.id),
       userId: verifiedUserId,
       tier,
     };
 
     // 5. Create Stripe Checkout Session
-    const session = await stripe.checkout.sessions.create({
+    const session = order.session_id ? await stripe.checkout.sessions.retrieve(order.session_id) : await stripe.checkout.sessions.create({
       mode: isPro ? 'subscription' : 'payment',
-      customer_email: verifiedEmail || (typeof email === 'string' ? email : undefined),
+      customer_email: verifiedEmail,
       line_items: [lineItem],
       metadata,
       ...(isPro
@@ -223,8 +219,17 @@ export async function POST(req: Request) {
       cancel_url: `${origin}/dashboard?checkout=cancelled&filmId=${encodeURIComponent(
         String(film.id)
       )}`,
-    });
+    }, {idempotencyKey:'apex-'+order.id});
 
+    if (!session.url || session.status!=='open') {
+      if(session.status==='expired') await orders().update({state:'expired'}).eq('id',order.id).eq('state','open');
+      return NextResponse.json({error:'Checkout closed. Refresh your dashboard before retrying.'},{status:409});
+    }
+    const bound=await orders().update({session_id:session.id}).eq('id',order.id).eq('state','open').select('id').single();
+    if (bound.error) throw bound.error;
+    const pending=await supabaseAdmin.from('films').update({requested_tier:tier,payment_status:'pending'})
+      .eq('id',film.id).eq('user_id',verifiedUserId).eq('tier','free');
+    if (pending.error) throw pending.error;
     if (!session.url) {
       throw new Error('Stripe did not return a checkout redirect URL.');
     }
@@ -234,6 +239,6 @@ export async function POST(req: Request) {
     const message =
       err instanceof Error ? err.message : 'Failed to create Stripe checkout session.';
     console.error('Create Checkout Session Error:', message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: 'Unable to start checkout.' }, { status: 500 });
   }
 }

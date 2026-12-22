@@ -235,7 +235,7 @@ export default function SubmitFilmModal({ isOpen, onClose }: SubmitFilmModalProp
 
       // 5. Handle Stripe Checkout Redirection for Paid Tiers ($15 boost, $25 featured, $75/mo pro)
       // Bypass Stripe checkout when signed in as the Founder Admin account
-      if (selectedTier !== 'free' && filmId && !verifiedAdmin) {
+      if (selectedTier !== 'free' && filmId && !result.founderBypass) {
         const checkoutRes = await fetch('/api/create-checkout-session', {
           method: 'POST',
           headers: {

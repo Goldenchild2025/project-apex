@@ -1248,23 +1248,28 @@ function DashboardContent() {
 
   useEffect(() => {
     const boostStatus = searchParams.get('boost') || searchParams.get('checkout');
-    const tierParam = searchParams.get('tier');
-
-    if (boostStatus === 'success') {
-      if (tierParam === 'pro') {
-        setActiveTier('pro');
-        setSuccessMsg('Pro Pass active! Your $75/mo creator suite and priority voting allocation are unlocked.');
-        setIsBadgeModalOpen(true);
-      } else if (tierParam === 'boost') {
-        setSuccessMsg('Drop Boost active! Your $15 one-time boost is now applied to your drop.');
-      } else {
-        setActiveTier('featured');
-        setSuccessMsg('Featured Spotlight active! Your $25 virtual drop is pinned to the top homepage spotlight.');
-        setIsBadgeModalOpen(true);
-      }
-    } else if (boostStatus === 'cancelled') {
-      setErrorMsg('Stripe checkout was cancelled.');
-    }
+    if (boostStatus === 'cancelled') setErrorMsg('Stripe checkout was cancelled.');
+    if (boostStatus !== 'success') return;
+    const filmId=searchParams.get('filmId');
+    if(!filmId) return;
+    let stopped=false;
+    let timer:ReturnType<typeof setTimeout>;
+    const verify=async (remaining:number)=>{
+      const {data:{user}}=await supabase.auth.getUser();
+      if(stopped || !user) return;
+      const {data}=await supabase.from('films').select('tier,payment_status').eq('user_id',user.id).eq('id',filmId).maybeSingle();
+      if(stopped) return;
+      if(data?.payment_status==='paid' && data.tier===searchParams.get('tier') && data.tier!=='free'){
+        if(data.tier==='featured' || data.tier==='pro'){
+          setActiveTier(data.tier);
+          setIsBadgeModalOpen(true);
+        }
+        setSuccessMsg('Payment verified. Your '+data.tier+' benefit is active.');
+      } else if(remaining>0) timer=setTimeout(()=>void verify(remaining-1),2000);
+      else setSuccessMsg('Payment confirmation pending. Refresh to check your drop.');
+    };
+    void verify(5);
+    return ()=>{stopped=true;clearTimeout(timer);};
   }, [searchParams]);
 
   useEffect(() => {
