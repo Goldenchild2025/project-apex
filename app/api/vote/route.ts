@@ -47,8 +47,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'filmId is required.' }, { status: 400 });
     }
 
-    // Require the production environment for this release.
-    if (new URL(supabaseUrl).hostname !== 'flqxswsiescshbdzcqwj.supabase.co' || process.env.VERCEL_ENV !== 'production') {
+    // Require the production database for this release.
+    if (new URL(supabaseUrl).hostname !== 'flqxswsiescshbdzcqwj.supabase.co') {
       return NextResponse.json({ error: 'Voting upgrade is not configured for this environment.' }, { status: 503 });
     }
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(filmId)) {
