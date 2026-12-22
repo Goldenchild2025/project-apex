@@ -96,6 +96,7 @@ function BattlesContent() {
   // Voting state
   const [totalBattles, setTotalBattles] = useState(1240);
   const [votedMatchups, setVotedMatchups] = useState<Record<string, boolean>>({});
+  const [hasAccountVote, setHasAccountVote] = useState(false);
   const [submittingVoteId, setSubmittingVoteId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -160,31 +161,39 @@ function BattlesContent() {
   useEffect(() => {
     if (!supabaseConfigured || !user) {
       setVotedMatchups({});
+      setHasAccountVote(false);
       return;
     }
 
     let active = true;
+    setVotedMatchups({});
+    setHasAccountVote(false);
     const fetchUserVotes = async () => {
       const { data: votes, error } = await supabase
         .from('user_votes')
         .select('film_id')
-        .eq('user_id', user.id)
-        .not('film_id', 'is', null);
+        .eq('user_id', user.id);
 
       if (!active) return;
       if (!error && votes) {
         const votedMap: Record<string, boolean> = {};
         votes.forEach((v) => {
-          votedMap[String(v.film_id)] = true;
+          if (v.film_id) votedMap[String(v.film_id)] = true;
         });
         setVotedMatchups(votedMap);
+        setHasAccountVote(votes.length > 0);
       }
     };
 
     void fetchUserVotes();
-
+    const voteChannel = supabase.channel('own:arena:vote')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'user_votes', filter: `user_id=eq.${user.id}` }, () => void fetchUserVotes())
+      .subscribe();
+    window.addEventListener('focus', fetchUserVotes);
     return () => {
       active = false;
+      window.removeEventListener('focus', fetchUserVotes);
+      void supabase.removeChannel(voteChannel);
     };
   }, [user]);
 
@@ -283,9 +292,9 @@ function BattlesContent() {
     }
 
     const normalizedId = String(targetId);
-    if (votedMatchups[normalizedId] || submittingVoteId === normalizedId) {
-      if (votedMatchups[normalizedId]) {
-        alert('You have already voted for this drop!');
+    if (hasAccountVote || submittingVoteId !== null) {
+      if (hasAccountVote) {
+        alert('Your account has already voted across the platform.');
       }
       return;
     }
@@ -315,7 +324,8 @@ function BattlesContent() {
 
       if (!res.ok) {
         if (res.status === 409) {
-          setVotedMatchups((prev) => ({ ...prev, [normalizedId]: true }));
+          setHasAccountVote(true);
+          if (result.votedFilmId) setVotedMatchups({ [String(result.votedFilmId)]: true });
         }
         alert(result.error || 'You have already voted for this drop!');
         return;
@@ -323,6 +333,7 @@ function BattlesContent() {
 
       const nextVotes = Number(result.newUpvotes);
       setVotedMatchups((prev) => ({ ...prev, [normalizedId]: true }));
+      setHasAccountVote(true);
       setTotalBattles((prev) => prev + 1);
 
       setDrops((prev) =>
@@ -567,7 +578,7 @@ function BattlesContent() {
                 <button
                   type="button"
                   onClick={() => void handleVote(champion.id, champion.upvotes)}
-                  disabled={championVoted || championSubmitting}
+                  disabled={hasAccountVote || submittingVoteId !== null}
                   className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
                     championVoted
                       ? 'bg-emerald-500 text-slate-950 cursor-not-allowed'
@@ -578,6 +589,8 @@ function BattlesContent() {
                 >
                   {championVoted
                     ? '✓ Vote Recorded'
+                    : hasAccountVote
+                    ? 'Vote Locked'
                     : championSubmitting
                     ? 'Recording Vote...'
                     : user
@@ -677,7 +690,7 @@ function BattlesContent() {
                   <button
                     type="button"
                     onClick={() => void handleVote(challenger.id, challenger.upvotes)}
-                    disabled={challengerVoted || challengerSubmitting}
+                    disabled={hasAccountVote || submittingVoteId !== null}
                     className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
                       challengerVoted
                         ? 'bg-emerald-500 text-slate-950 cursor-not-allowed'
@@ -688,6 +701,8 @@ function BattlesContent() {
                   >
                     {challengerVoted
                       ? '✓ Vote Recorded'
+                      : hasAccountVote
+                      ? 'Vote Locked'
                       : challengerSubmitting
                       ? 'Recording Vote...'
                       : user
