@@ -1216,6 +1216,13 @@ function DashboardContent() {
   const [artistMoniker, setArtistMoniker] = useState('');
   const [artistRegion, setArtistRegion] = useState('');
   const [artistBio, setArtistBio] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [identityReady, setIdentityReady] = useState(false);
+  const identityDirty = useRef(false);
+  const identityBaseline = useRef<Record<string,unknown>>({});
+  const identitySaving = useRef(false);
   const [profileSavedMsg, setProfileSavedMsg] = useState(false);
 
   const [parentalAgeGroup, setParentalAgeGroup] = useState<AgeGroup>('adult_18_plus');
@@ -1263,25 +1270,34 @@ function DashboardContent() {
     }
 
     let active = true;
+    setIdentityReady(false);
+    identityDirty.current=false;
+    identityBaseline.current={};
     const fetchUserData = async () => {
       const {
         data: { session },
       } = await supabase.auth.getSession();
 
-      const { data: profileData } = session?.user
+      const { data: profileData, error: profileReadError } = session?.user
         ? await supabase
             .from('profiles')
             .select(
-              'moniker, region, bio, subscription_tier, age_group, max_allowed_rating, guardian_email, parent_pin_hash, block_purchases, block_uploads'
+              'moniker, region, bio, avatar_url, banner_url, subscription_tier, age_group, max_allowed_rating, guardian_email, parent_pin_hash, block_purchases, block_uploads'
             )
             .eq('id', session.user.id)
             .maybeSingle()
-        : { data: null };
+        : { data: null, error: null };
 
+      if (active) setIdentityReady(Boolean(session?.user && !profileReadError));
       if (profileData && active) {
-        if (profileData.moniker) setArtistMoniker(profileData.moniker);
-        if (profileData.region) setArtistRegion(profileData.region);
-        if (profileData.bio) setArtistBio(profileData.bio);
+        if (!identityDirty.current && !identitySaving.current) {
+          setArtistMoniker(profileData.moniker || '');
+          setArtistRegion(profileData.region || '');
+          setArtistBio(profileData.bio || '');
+          setAvatarUrl(profileData.avatar_url || '');
+          setBannerUrl(profileData.banner_url || '');
+          identityBaseline.current={moniker:profileData.moniker||'',region:profileData.region||'',bio:profileData.bio||'',avatar_url:profileData.avatar_url||null,banner_url:profileData.banner_url||null};
+        }
         if (profileData.subscription_tier === 'pro') {
           setActiveTier('pro');
         }
@@ -1339,12 +1355,14 @@ function DashboardContent() {
       void fetchUserData();
     };
     window.addEventListener('apex-parental-updated', handleParentalEvent);
+    window.addEventListener('focus', handleFilmAdded);
 
     return () => {
       active = false;
       window.removeEventListener('apex-film-added', handleFilmAdded);
       window.removeEventListener('apex-waitlist-updated', handleWaitlistEvent);
       window.removeEventListener('apex-parental-updated', handleParentalEvent);
+      window.removeEventListener('focus', handleFilmAdded);
     };
   }, [user]);
 
@@ -1469,8 +1487,28 @@ function DashboardContent() {
     }
   }
 
+  async function uploadCreatorImage(file: File, kind: 'avatar' | 'banner') {
+    if (!identityReady || identityBusy || identitySaving.current || parentalAgeGroup === 'under_13') return;
+    identitySaving.current=true;
+    setIdentityBusy(true); setErrorMsg('');
+    try {
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 5242880) throw new Error('Choose a JPG, PNG or WebP file up to 5 MB.');
+      const {data:{user: owner},error:authError}=await supabase.auth.getUser();
+      if(authError||!owner) throw new Error('Sign in to upload profile images.');
+      const path=owner.id+'/'+kind+'-'+crypto.randomUUID()+'.'+(file.type==='image/jpeg'?'jpg':file.type.split('/')[1]);
+      const {error}=await supabase.storage.from('creator-images').upload(path,file,{contentType:file.type,upsert:false});
+      if(error) throw error;
+      const url=supabase.storage.from('creator-images').getPublicUrl(path).data.publicUrl;
+      identityDirty.current=true; if(kind==='avatar') setAvatarUrl(url); else setBannerUrl(url);
+    } catch(err:any) {setErrorMsg(err.message||'Image upload failed.');}
+    finally {setIdentityBusy(false);identitySaving.current=false;}
+  }
+
   async function handleSaveIdentity() {
+    if (!identityReady || identityBusy || identitySaving.current) return;
+    identitySaving.current=true;
     setProfileSavedMsg(false);
+    setIdentityBusy(true);
     setErrorMsg('');
 
     try {
@@ -1481,25 +1519,18 @@ function DashboardContent() {
         setIsAuthOpen(true);
         return;
       }
-
-      const { error } = await supabase.from('profiles').upsert(
-        {
-          id: session.user.id,
-          moniker: artistMoniker,
-          region: parentalAgeGroup === 'under_13' ? '' : artistRegion,
-          bio: artistBio,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
+      const values={moniker:artistMoniker,avatar_url:avatarUrl||null,banner_url:bannerUrl||null,region:parentalAgeGroup==='under_13'?'':artistRegion,bio:artistBio};
+      const changed=Object.fromEntries(Object.entries(values).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(identityBaseline.current[k])));
+      const { error } = await supabase.from('profiles').upsert({id:session.user.id,...changed,updated_at:new Date().toISOString()},{onConflict:'id'});
 
       if (error) throw error;
 
+      identityBaseline.current=values; identityDirty.current=false;
       setProfileSavedMsg(true);
       setTimeout(() => setProfileSavedMsg(false), 3000);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to save creator profile.');
-    }
+    } finally {setIdentityBusy(false);identitySaving.current=false;}
   }
 
   const aiTools = [
@@ -1779,7 +1810,7 @@ function DashboardContent() {
           </div>
 
           <div className="lg:col-span-5 space-y-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+            <div id="creator-profile" className="scroll-mt-32 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-black text-white uppercase flex items-center gap-2">
                   <User className="w-4 h-4 text-amber-400" /> Creator Profile
@@ -1813,12 +1844,23 @@ function DashboardContent() {
               </div>
 
               <div className="space-y-3">
+                <div className="relative rounded-xl overflow-hidden h-28 bg-slate-950 border border-slate-800">
+                  {bannerUrl && <img src={bannerUrl} alt="Creator banner" className="w-full h-full object-cover"/>}
+                </div>
+                <div className="w-20 h-20 rounded-full bg-slate-800 border-2 border-amber-500 overflow-hidden flex items-center justify-center">
+                  {avatarUrl ? <img src={avatarUrl} alt="Creator avatar" className="w-full h-full object-cover"/> : <User className="w-9 h-9 text-amber-400"/>}
+                </div>
+                {(['avatar','banner'] as const).map(kind=><div key={kind} className="space-y-1">
+                  <label className="text-xs text-slate-300 font-bold block">{kind==='avatar'?'Profile picture':'Banner image'}</label>
+                  <input type="file" accept="image/jpeg,image/png,image/webp" aria-label={kind==='avatar'?'Upload profile picture':'Upload banner image'} disabled={!identityReady||identityBusy||parentalAgeGroup==='under_13'} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadCreatorImage(file,kind);e.target.value='';}} className="w-full text-xs text-slate-300 file:bg-slate-800 file:text-amber-400 file:rounded file:px-2 file:py-2"/>
+                  <button type="button" disabled={!identityReady||identityBusy} className="text-xs text-amber-400" onClick={()=>{identityDirty.current=true;kind==='avatar'?setAvatarUrl(''):setBannerUrl('');}}>Remove {kind==='avatar'?'picture':'banner'}</button>
+                </div>)}
                 <div>
                   <label className="text-[10px] font-black uppercase text-slate-400">Virtual Artist Moniker</label>
                   <input
                     type="text"
                     value={artistMoniker}
-                    onChange={(e) => setArtistMoniker(e.target.value)}
+                    onChange={(e) => {identityDirty.current=true;setArtistMoniker(e.target.value);}}
                     placeholder="e.g. King Ducko"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white mt-1 focus:outline-none focus:border-amber-500"
                   />
@@ -1829,7 +1871,7 @@ function DashboardContent() {
                     type="text"
                     value={artistRegion}
                     disabled={parentalAgeGroup === 'under_13'}
-                    onChange={(e) => setArtistRegion(e.target.value)}
+                    onChange={(e) => {identityDirty.current=true;setArtistRegion(e.target.value);}}
                     placeholder="e.g. Jackson, MS"
                     className="w-full bg-slate-950 border border-slate-800 disabled:opacity-50 rounded-xl px-4 py-2.5 text-xs text-white mt-1 focus:outline-none focus:border-amber-500"
                   />
@@ -1839,13 +1881,15 @@ function DashboardContent() {
                   <textarea
                     rows={3}
                     value={artistBio}
-                    onChange={(e) => setArtistBio(e.target.value)}
+                    onChange={(e) => {identityDirty.current=true;setArtistBio(e.target.value);}}
                     placeholder="Tell viewers about your sound, AI workflow, or upcoming drops..."
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white mt-1 focus:outline-none focus:border-amber-500 resize-none"
                   />
                 </div>
+                {!identityReady && <p className="text-xs text-slate-400">Profile unavailable. Refresh the page before saving.</p>}
                 <button
                   type="button"
+                  disabled={!identityReady||identityBusy}
                   onClick={handleSaveIdentity}
                   className="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold py-3 rounded-xl text-xs uppercase cursor-pointer transition-all"
                 >

@@ -32,6 +32,8 @@ interface CreatorProfile {
   id: string;
   moniker?: string | null;
   bio?: string | null;
+  avatar_url?: string | null;
+  banner_url?: string | null;
   subscription_tier?: string | null;
   links?: CreatorLink[] | null;
 }
@@ -210,7 +212,7 @@ function CreatorContent() {
         const [{ data: profileData }, { data: dropsData }] = await Promise.all([
           publicProfileReader
             .from('profiles')
-            .select('id, moniker, bio, subscription_tier, links')
+            .select('id, moniker, bio, avatar_url, banner_url, subscription_tier, links')
             .eq('id', targetUserId)
             .maybeSingle(),
           supabase
@@ -244,7 +246,7 @@ function CreatorContent() {
         const [{ data: profileData }, { data: byCreator }, { data: byArtist }] = await Promise.all([
           publicProfileReader
             .from('profiles')
-            .select('id, moniker, bio, subscription_tier, links')
+            .select('id, moniker, bio, avatar_url, banner_url, subscription_tier, links')
             .ilike('moniker', targetName)
             .maybeSingle(),
           supabase
@@ -275,10 +277,12 @@ function CreatorContent() {
       void loadCreatorHub();
     };
     window.addEventListener('apex-film-added', handleRefresh);
+    window.addEventListener('focus', handleRefresh);
 
     return () => {
       active = false;
       window.removeEventListener('apex-film-added', handleRefresh);
+      window.removeEventListener('focus', handleRefresh);
     };
   }, [isPublicProfileView, targetUserId, targetName]);
 
@@ -354,6 +358,8 @@ function CreatorContent() {
 
           {/* Creator Profile Header */}
           <section className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-10 space-y-6 shadow-2xl relative overflow-hidden">
+            {profile?.banner_url && <img src={profile.banner_url} alt="Creator banner" className="w-full h-40 sm:h-56 object-cover rounded-2xl"/>}
+            {profile?.avatar_url && <img src={profile.avatar_url} alt="Creator profile picture" className="w-24 h-24 object-cover rounded-full border-2 border-amber-400"/>}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
               <div className="space-y-3">
                 <div className="inline-flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/30 px-3 py-1 rounded-full text-[10px] font-black text-amber-400 uppercase tracking-widest">
