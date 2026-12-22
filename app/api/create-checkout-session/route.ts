@@ -194,7 +194,7 @@ export async function POST(req: Request) {
     // 5. Create Stripe Checkout Session
     const session = order.session_id ? await stripe.checkout.sessions.retrieve(order.session_id) : await stripe.checkout.sessions.create({
       // Staging endpoint receives synchronous card completions and expirations.
-      payment_method_types: ['card'],
+      allowed_payment_method_types: ['card'],
       mode: isPro ? 'subscription' : 'payment',
       customer_email: verifiedEmail,
       line_items: [lineItem],
