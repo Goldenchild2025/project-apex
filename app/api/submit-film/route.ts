@@ -215,15 +215,15 @@ export async function POST(req: Request) {
       }
     }
 
-    // Grant paid tier perks immediately for verified Founder Admin; otherwise keep pending until Stripe webhook confirms
+    // Grant paid tier perks immediately for verified Founder Admin; only checkout can mark a regular drop pending
     const activeTier = isFounderAdmin ? normalizedTier : 'free';
-    const paymentStatus = isFounderAdmin && isPaidTier ? 'founder_bypass' : isPaidTier ? 'pending' : 'none';
+    const paymentStatus = isFounderAdmin && isPaidTier ? 'founder_bypass' : 'none';
     const isFeaturedActive = isFounderAdmin && isPaidTier;
 
     const { data: filmData, error: insertError } = await supabaseAdmin
-      .from('films')
-      .insert([
-        {
+      .rpc('apex_submit_drop_once', {
+        p_storage_root: supabaseUrl.replace(/\/$/, '') + '/storage/v1/object/public/apex-media/',
+        p_drop: {
           user_id: userId,
           title: cleanTitle,
           creator_name: finalCreatorName,
@@ -238,12 +238,22 @@ export async function POST(req: Request) {
           video_url: safeVideoUrl,
           artwork_url: safeArtworkUrl,
         },
-      ])
-      .select('id')
-      .single();
+      });
 
     if (insertError) {
-      throw insertError;
+      console.error('Drop submission failed', insertError.code);
+      return NextResponse.json({ error: 'Unable to save this drop. Please retry.' }, { status: 500 });
+    }
+    if (filmData?.blocked) {
+      const message = filmData.blocked === 'subscription'
+        ? 'Pro Pass already exists on this account. No new drop or charge was created.'
+        : filmData.blocked === 'paid'
+        ? 'This drop is already paid. Check your dashboard.'
+        : 'A Pro Pass checkout is open. Resume it from your dashboard.';
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
+    if (!filmData?.id) {
+      return NextResponse.json({error:'No saved drop returned.'},{status:500});
     }
 
     return NextResponse.json({

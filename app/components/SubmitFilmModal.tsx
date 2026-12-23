@@ -62,6 +62,7 @@ export default function SubmitFilmModal({ isOpen, onClose }: SubmitFilmModalProp
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
+  const submissionInFlight = React.useRef(false);
   if (!isOpen) return null;
 
   const activeUserEmail = user?.email?.toLowerCase().trim() || '';
@@ -132,6 +133,7 @@ export default function SubmitFilmModal({ isOpen, onClose }: SubmitFilmModalProp
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submissionInFlight.current) return;
     setErrorMessage('');
 
     // STRICT GUARD: Prevent Free or $15 Boost tiers from publishing AI Movies for non-admin creators
@@ -145,6 +147,7 @@ export default function SubmitFilmModal({ isOpen, onClose }: SubmitFilmModalProp
       return;
     }
 
+    submissionInFlight.current = true;
     setLoading(true);
 
     try {
@@ -270,6 +273,7 @@ export default function SubmitFilmModal({ isOpen, onClose }: SubmitFilmModalProp
       const message = err instanceof Error ? err.message : 'Publishing failed. Check console for details.';
       setErrorMessage(message);
     } finally {
+      submissionInFlight.current = false;
       setLoading(false);
       setUploadingFile(false);
     }
