@@ -42,6 +42,34 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    // Media play events do not bubble. Capture them across route changes.
+    function handlePlayback(event: Event) {
+      const source = event.target;
+      const radio = audioRef.current;
+      if (!radio || !(source instanceof HTMLMediaElement) || source.paused ||
+          source.muted || source.volume === 0) return;
+
+      if (source === radio) {
+        document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
+          if (media !== radio && !media.paused && !media.muted && media.volume > 0) {
+            media.pause();
+          }
+        });
+      } else if (!radio.paused) {
+        radio.pause();
+        setIsPlaying(false);
+      }
+    }
+
+    document.addEventListener('play', handlePlayback, true);
+    document.addEventListener('volumechange', handlePlayback, true);
+    return () => {
+      document.removeEventListener('play', handlePlayback, true);
+      document.removeEventListener('volumechange', handlePlayback, true);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!supabaseConfigured) return;
 
     let active = true;
