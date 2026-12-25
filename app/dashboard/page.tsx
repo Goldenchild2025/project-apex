@@ -1202,6 +1202,7 @@ function DashboardContent() {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [membership, setMembership] = useState<'free' | 'pro' | null>(null);
   const [activeTier, setActiveTier] = useState<'featured' | 'pro'>('featured');
 
   const [isOnWaitlist, setIsOnWaitlist] = useState(false);
@@ -1297,7 +1298,10 @@ function DashboardContent() {
             .maybeSingle()
         : { data: null, error: null };
 
-      if (active) setIdentityReady(Boolean(session?.user && !profileReadError));
+      if (active) {
+        setIdentityReady(Boolean(session?.user && !profileReadError));
+        setMembership(profileReadError || !session?.user ? null : profileData?.subscription_tier === 'pro' ? 'pro' : 'free');
+      }
       if (profileData && active) {
         if (!identityDirty.current && !identitySaving.current) {
           setArtistMoniker(profileData.moniker || '');
@@ -1307,9 +1311,6 @@ function DashboardContent() {
           setBannerUrl(profileData.banner_url || '');
           setCreatorLinks(Array.isArray(profileData.links) ? profileData.links : []);
           identityBaseline.current={moniker:profileData.moniker||'',region:profileData.region||'',bio:profileData.bio||'',avatar_url:profileData.avatar_url||null,banner_url:profileData.banner_url||null,links:Array.isArray(profileData.links)?profileData.links:[]};
-        }
-        if (profileData.subscription_tier === 'pro') {
-          setActiveTier('pro');
         }
         setParentalAgeGroup((profileData.age_group as AgeGroup) || 'adult_18_plus');
         setParentalMaxRating((profileData.max_allowed_rating as RatingLevel) || '18+');
@@ -1668,13 +1669,13 @@ function DashboardContent() {
               <h1 className="text-3xl font-black uppercase tracking-tight text-white sm:text-4xl">Creator Dashboard</h1>
               <span
                 className={`text-[10px] font-black px-3 py-1 rounded-full uppercase border inline-flex items-center gap-1.5 ${
-                  activeTier === 'pro'
+                  membership === 'pro'
                     ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
                     : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                 }`}
               >
                 <Crown className="w-3 h-3" />
-                {activeTier === 'pro' ? 'Pro Pass ($75/mo) Active' : 'Featured Tier'}
+                {membership === 'pro' ? 'Pro Pass ($75/mo) Active' : membership === 'free' ? 'Free' : 'Membership unavailable'}
               </span>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -1722,7 +1723,7 @@ function DashboardContent() {
             <div className="text-2xl font-black text-amber-400">{totalUpvotes.toLocaleString()}</div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-2 shadow-xl">
-            <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">Active Subscriptions</span>
+            <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">Featured or Upgraded Drops</span>
             <div className="text-2xl font-black text-cyan-400">{telemetry.activeBoostsCount}</div>
           </div>
         </div>
@@ -1992,7 +1993,7 @@ function DashboardContent() {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 relative overflow-hidden">
-          {activeTier !== 'pro' && (
+          {membership === 'free' && (
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md z-20 flex flex-col items-center justify-center text-center p-6 space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-lg shadow-cyan-500/20">
                 <Lock className="w-7 h-7" />
