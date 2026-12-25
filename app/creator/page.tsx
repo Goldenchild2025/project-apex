@@ -32,6 +32,7 @@ interface CreatorProfile {
   id: string;
   moniker?: string | null;
   bio?: string | null;
+  region?: string | null;
   avatar_url?: string | null;
   banner_url?: string | null;
   subscription_tier?: string | null;
@@ -212,7 +213,7 @@ function CreatorContent() {
         const [{ data: profileData }, { data: dropsData }] = await Promise.all([
           publicProfileReader
             .from('profiles')
-            .select('id, moniker, bio, avatar_url, banner_url, subscription_tier, links')
+            .select('id, moniker, bio, region, avatar_url, banner_url, subscription_tier, links')
             .eq('id', targetUserId)
             .maybeSingle(),
           supabase
@@ -246,7 +247,7 @@ function CreatorContent() {
         const [{ data: profileData }, { data: byCreator }, { data: byArtist }] = await Promise.all([
           publicProfileReader
             .from('profiles')
-            .select('id, moniker, bio, avatar_url, banner_url, subscription_tier, links')
+            .select('id, moniker, bio, region, avatar_url, banner_url, subscription_tier, links')
             .ilike('moniker', targetName)
             .maybeSingle(),
           supabase
@@ -340,7 +341,7 @@ function CreatorContent() {
       'Apex Creator';
     const tier = profile?.subscription_tier || 'free';
     const links = Array.isArray(profile?.links)
-      ? profile.links.filter((l) => l?.label && l?.url)
+      ? profile.links.filter((l) => {try {return l?.label && ['http:','https:'].includes(new URL(l.url).protocol);} catch {return false;}})
       : [];
     const totalUpvotes = drops.reduce((sum, item) => sum + (item.upvotes || 0), 0);
 
@@ -380,6 +381,7 @@ function CreatorContent() {
                   {displayName}
                 </h1>
 
+                {profile?.region && <p className="text-xs font-bold text-amber-400">{profile.region}</p>}
                 <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
                   {profile?.bio?.trim() ||
                     `Official Project-Apex catalog and external channels for ${displayName}.`}

@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import React, { useEffect, useState, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -98,6 +100,7 @@ const EDIT_GENRE_OPTIONS = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ];
 
 function formatTime(seconds: number): string {
@@ -582,7 +585,7 @@ function ParentalControlsCard({
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+    <div id="parental-controls" className="scroll-mt-32 bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-400" /> Parental & Teen Controls
@@ -1199,6 +1202,7 @@ function DashboardContent() {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [membership, setMembership] = useState<'free' | 'pro' | null>(null);
   const [activeTier, setActiveTier] = useState<'featured' | 'pro'>('featured');
 
   const [isOnWaitlist, setIsOnWaitlist] = useState(false);
@@ -1218,6 +1222,7 @@ function DashboardContent() {
   const [artistBio, setArtistBio] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
+  const [creatorLinks, setCreatorLinks] = useState<{label:string;url:string}[]>([]);
   const [identityBusy, setIdentityBusy] = useState(false);
   const [identityReady, setIdentityReady] = useState(false);
   const identityDirty = useRef(false);
@@ -1244,23 +1249,29 @@ function DashboardContent() {
 
   useEffect(() => {
     const boostStatus = searchParams.get('boost') || searchParams.get('checkout');
-    const tierParam = searchParams.get('tier');
-
-    if (boostStatus === 'success') {
-      if (tierParam === 'pro') {
-        setActiveTier('pro');
-        setSuccessMsg('Pro Pass active! Your $75/mo creator suite and priority voting allocation are unlocked.');
-        setIsBadgeModalOpen(true);
-      } else if (tierParam === 'boost') {
-        setSuccessMsg('Drop Boost active! Your $15 one-time boost is now applied to your drop.');
-      } else {
-        setActiveTier('featured');
-        setSuccessMsg('Featured Spotlight active! Your $25 virtual drop is pinned to the top homepage spotlight.');
-        setIsBadgeModalOpen(true);
-      }
-    } else if (boostStatus === 'cancelled') {
-      setErrorMsg('Stripe checkout was cancelled.');
-    }
+    if (boostStatus === 'cancelled') setErrorMsg('Stripe checkout was cancelled.');
+    if (boostStatus !== 'success') return;
+    const filmId=searchParams.get('filmId');
+    if(!filmId) return;
+    let stopped=false;
+    let timer:ReturnType<typeof setTimeout>;
+    const verify=async (remaining:number)=>{
+      const {data:{user}}=await supabase.auth.getUser();
+      if(stopped || !user) return;
+      const {data}=await supabase.from('films').select('tier,payment_status').eq('user_id',user.id).eq('id',filmId).maybeSingle();
+      if(stopped) return;
+      if(data?.payment_status==='paid' && data.tier===searchParams.get('tier') && data.tier!=='free'){
+        if(data.tier==='featured' || data.tier==='pro'){
+          setActiveTier(data.tier);
+          setIsBadgeModalOpen(true);
+        }
+        window.dispatchEvent(new Event('apex-film-added'));
+        setSuccessMsg('Payment verified. Your '+data.tier+' benefit is active.');
+      } else if(remaining>0) timer=setTimeout(()=>void verify(remaining-1),2000);
+      else setSuccessMsg('Payment confirmation pending. Refresh to check your drop.');
+    };
+    void verify(5);
+    return ()=>{stopped=true;clearTimeout(timer);};
   }, [searchParams]);
 
   useEffect(() => {
@@ -1282,13 +1293,16 @@ function DashboardContent() {
         ? await supabase
             .from('profiles')
             .select(
-              'moniker, region, bio, avatar_url, banner_url, subscription_tier, age_group, max_allowed_rating, guardian_email, parent_pin_hash, block_purchases, block_uploads'
+              'moniker, region, bio, avatar_url, banner_url, links, subscription_tier, age_group, max_allowed_rating, guardian_email, parent_pin_hash, block_purchases, block_uploads'
             )
             .eq('id', session.user.id)
             .maybeSingle()
         : { data: null, error: null };
 
-      if (active) setIdentityReady(Boolean(session?.user && !profileReadError));
+      if (active) {
+        setIdentityReady(Boolean(session?.user && !profileReadError));
+        setMembership(profileReadError || !session?.user ? null : profileData?.subscription_tier === 'pro' ? 'pro' : 'free');
+      }
       if (profileData && active) {
         if (!identityDirty.current && !identitySaving.current) {
           setArtistMoniker(profileData.moniker || '');
@@ -1296,10 +1310,8 @@ function DashboardContent() {
           setArtistBio(profileData.bio || '');
           setAvatarUrl(profileData.avatar_url || '');
           setBannerUrl(profileData.banner_url || '');
-          identityBaseline.current={moniker:profileData.moniker||'',region:profileData.region||'',bio:profileData.bio||'',avatar_url:profileData.avatar_url||null,banner_url:profileData.banner_url||null};
-        }
-        if (profileData.subscription_tier === 'pro') {
-          setActiveTier('pro');
+          setCreatorLinks(Array.isArray(profileData.links) ? profileData.links : []);
+          identityBaseline.current={moniker:profileData.moniker||'',region:profileData.region||'',bio:profileData.bio||'',avatar_url:profileData.avatar_url||null,banner_url:profileData.banner_url||null,links:Array.isArray(profileData.links)?profileData.links:[]};
         }
         setParentalAgeGroup((profileData.age_group as AgeGroup) || 'adult_18_plus');
         setParentalMaxRating((profileData.max_allowed_rating as RatingLevel) || '18+');
@@ -1519,7 +1531,12 @@ function DashboardContent() {
         setIsAuthOpen(true);
         return;
       }
-      const values={moniker:artistMoniker,avatar_url:avatarUrl||null,banner_url:bannerUrl||null,region:parentalAgeGroup==='under_13'?'':artistRegion,bio:artistBio};
+      if (!artistMoniker.trim()) throw new Error('Enter your creator name.');
+      if (creatorLinks.some(link => {
+        try {const url=new URL(link.url);return !link.label.trim() || !['http:','https:'].includes(url.protocol) || !url.hostname || !!url.username || !!url.password;} catch {return true;}
+      })) throw new Error('Every social link needs a label and a valid HTTP(S) URL.');
+
+      const values={moniker:artistMoniker.trim(),avatar_url:avatarUrl||null,banner_url:bannerUrl||null,links:creatorLinks,region:parentalAgeGroup==='under_13'?'':artistRegion,bio:artistBio};
       const changed=Object.fromEntries(Object.entries(values).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(identityBaseline.current[k])));
       const { error } = await supabase.from('profiles').upsert({id:session.user.id,...changed,updated_at:new Date().toISOString()},{onConflict:'id'});
 
@@ -1654,13 +1671,13 @@ function DashboardContent() {
               <h1 className="text-3xl font-black uppercase tracking-tight text-white sm:text-4xl">Creator Dashboard</h1>
               <span
                 className={`text-[10px] font-black px-3 py-1 rounded-full uppercase border inline-flex items-center gap-1.5 ${
-                  activeTier === 'pro'
+                  membership === 'pro'
                     ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'
                     : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
                 }`}
               >
                 <Crown className="w-3 h-3" />
-                {activeTier === 'pro' ? 'Pro Pass ($75/mo) Active' : 'Featured Tier'}
+                {membership === 'pro' ? 'Pro Pass ($75/mo) Active' : membership === 'free' ? 'Free' : 'Membership unavailable'}
               </span>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -1708,7 +1725,7 @@ function DashboardContent() {
             <div className="text-2xl font-black text-amber-400">{totalUpvotes.toLocaleString()}</div>
           </div>
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-2 shadow-xl">
-            <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">Active Subscriptions</span>
+            <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">Featured or Upgraded Drops</span>
             <div className="text-2xl font-black text-cyan-400">{telemetry.activeBoostsCount}</div>
           </div>
         </div>
@@ -1886,6 +1903,15 @@ function DashboardContent() {
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white mt-1 focus:outline-none focus:border-amber-500 resize-none"
                   />
                 </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-300">Social links</label>
+                  {creatorLinks.map((link,i)=><div key={i} className="grid gap-2 bg-slate-950 p-2 rounded-xl">
+                    <input aria-label="Social link label" className="bg-slate-900 rounded p-2 text-xs" value={link.label} onChange={e=>{identityDirty.current=true;setCreatorLinks(prev=>prev.map((x,j)=>i===j?{...x,label:e.target.value}:x));}}/>
+                    <input aria-label="Social link URL" type="url" className="bg-slate-900 rounded p-2 text-xs" value={link.url} onChange={e=>{identityDirty.current=true;setCreatorLinks(prev=>prev.map((x,j)=>i===j?{...x,url:e.target.value}:x));}}/>
+                    <button type="button" className="text-xs text-amber-400" onClick={()=>{identityDirty.current=true;setCreatorLinks(prev=>prev.filter((_,j)=>i!==j));}}>Remove link</button>
+                  </div>)}
+                  <button type="button" disabled={creatorLinks.length>=12||parentalAgeGroup==='under_13'} className="text-xs text-amber-400" onClick={()=>{identityDirty.current=true;setCreatorLinks(prev=>[...prev,{label:'',url:''}]);}}>+ Add social link</button>
+                </div>
                 {!identityReady && <p className="text-xs text-slate-400">Profile unavailable. Refresh the page before saving.</p>}
                 <button
                   type="button"
@@ -1969,7 +1995,7 @@ function DashboardContent() {
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 relative overflow-hidden">
-          {activeTier !== 'pro' && (
+          {membership === 'free' && (
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md z-20 flex flex-col items-center justify-center text-center p-6 space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-lg shadow-cyan-500/20">
                 <Lock className="w-7 h-7" />

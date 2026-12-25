@@ -1,5 +1,7 @@
 ﻿'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import HelpDeskAssistant from './components/HelpDeskAssistant';
 import { useSupportTicket } from '@/lib/useSupportTicket';
 import React, { useState, useEffect, useRef } from 'react';
@@ -65,6 +67,7 @@ const PROJECT_APEX_GENRES = [
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ] as const;
 
 const SHARED_PARTNER_TOOLS = [
@@ -1253,6 +1256,7 @@ export default function HomePage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('help') === '1') setIsSupportOpen(true);
     const paramFilmId = params.get('filmId');
     if (paramFilmId) {
       setSharedFilmId(paramFilmId);
@@ -1437,6 +1441,8 @@ export default function HomePage() {
             >
               <LayoutDashboard className="w-3.5 h-3.5 text-amber-400" /> Dashboard
             </button>
+            <button type="button" onClick={()=>{setMobileMenuOpen(false);setIsSupportOpen(true);}} className="md:hidden text-amber-400 font-bold">Help Desk</button>
+            <button type="button" onClick={()=>{setMobileMenuOpen(false);handleProtectedAction('/dashboard#creator-profile');}} className="md:hidden text-amber-400 font-bold">Creator Profile</button>
             <button
               type="button"
               onClick={() => handleProtectedAction('/creator')}

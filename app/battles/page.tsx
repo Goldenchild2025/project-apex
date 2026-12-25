@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -59,6 +61,10 @@ const PROJECT_APEX_GENRES = [
   'R&B',
   'AI Movies',
   'Short Films',
+  'AI TV Shows',
+  'Episodic Series',
+  'Animated Episodes',
+  ...EXTRA_GENRES,
 ] as const;
 
 function BattlesContent() {

@@ -224,6 +224,8 @@ export default function Navbar({ onOpenSubmit, onOpenAuth }: NavbarProps) {
             Dashboard
           </Link>
 
+          <a href="/?help=1" className="block text-xs font-black uppercase tracking-wider text-slate-200 hover:text-amber-400 py-1.5">Help Desk</a>
+          {user && <Link href={`/creator?id=${encodeURIComponent(user.id)}`} className="block text-xs font-black uppercase tracking-wider text-slate-200 hover:text-amber-400 py-1.5">Creator Profile</Link>}
           <div className="pt-3 border-t border-slate-800/80 flex flex-col gap-2.5">
             <button
               type="button"

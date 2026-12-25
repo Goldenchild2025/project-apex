@@ -1,5 +1,7 @@
 'use client';
 
+import { EXTRA_GENRES } from '@/lib/genres';
+
 const GENRES = [
   'All Genres',
   'Cyber Rap',
@@ -10,11 +12,16 @@ const GENRES = [
   'Esoteric / Spiritual Lofi',
   'Hyperpop & Glitchcore',
   'Synthwave',
+  'Reggae',
+  'Blues',
+  'Country',
+  'R&B',
   'AI Movies',
   'Short Films',
   'AI TV Shows',
   'Episodic Series',
   'Animated Episodes',
+  ...EXTRA_GENRES,
 ];
 
 interface GenreFiltersProps {
