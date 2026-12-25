@@ -49,16 +49,11 @@ export function RadioProvider({ children }: { children: React.ReactNode }) {
       if (!radio || !(source instanceof HTMLMediaElement) || source.paused ||
           source.muted || source.volume === 0) return;
 
-      if (source === radio) {
-        document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
-          if (media !== radio && !media.paused && !media.muted && media.volume > 0) {
-            media.pause();
-          }
-        });
-      } else if (!radio.paused) {
-        radio.pause();
-        setIsPlaying(false);
-      }
+      document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => {
+        if (media === source || media.paused || media.muted || media.volume === 0) return;
+        media.pause();
+        if (media === radio) setIsPlaying(false);
+      });
     }
 
     document.addEventListener('play', handlePlayback, true);
